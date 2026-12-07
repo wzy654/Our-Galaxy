@@ -1,4 +1,4 @@
-import { ApiError, getStoredToken, upload } from './http'
+import { ApiError, getStoredToken, refreshAccessToken, upload } from './http'
 import type { FileInfo } from '@/types/api'
 
 export function uploadImage(file: File): Promise<FileInfo> {
@@ -14,10 +14,17 @@ export function uploadAvatar(file: File): Promise<FileInfo> {
 }
 
 export async function fetchFileBlob(id: number): Promise<Blob> {
-  const token = getStoredToken()
-  const response = await fetch(`/api/files/${id}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  const fetchImage = () => {
+    const token = getStoredToken()
+    return fetch(`/api/files/${id}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  }
+  let response = await fetchImage()
+  if (response.status === 401) {
+    await refreshAccessToken()
+    response = await fetchImage()
+  }
   if (!response.ok) {
     let message = '图片加载失败'
     try {

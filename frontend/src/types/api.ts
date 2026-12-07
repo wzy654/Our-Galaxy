@@ -24,6 +24,8 @@ export interface TokenResponse {
   token: string
   tokenType: string
   expiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
   user: AuthUser
 }
 
@@ -53,6 +55,8 @@ export interface Invitation {
   code: string
   status: string
   expiresAt: string
+  refreshToken: string
+  refreshExpiresAt: string
 }
 
 export interface FileInfo {

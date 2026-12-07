@@ -26,6 +26,6 @@ export function updateProfile(input: UserProfileInput): Promise<AuthUser> {
   return put<AuthUser>('/users/me', input)
 }
 
-export function logout(): Promise<void> {
-  return post<void>('/auth/logout')
+export function logout(refreshToken?: string): Promise<void> {
+  return post<void>('/auth/logout', refreshToken ? { refreshToken } : undefined)
 }

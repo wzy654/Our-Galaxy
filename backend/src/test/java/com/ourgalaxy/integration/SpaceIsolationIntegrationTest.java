@@ -25,6 +25,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -170,6 +171,64 @@ class SpaceIsolationIntegrationTest {
     }
 
     @Test
+    void shouldRotateRefreshTokensAndRevokeReuse() throws Exception {
+        String email = register("refresh-user");
+        JsonNode initialSession = login(email);
+        String initialAccess = initialSession.path("token").asText();
+        String initialRefresh = initialSession.path("refreshToken").asText();
+        assertTrue(initialRefresh.length() > 30);
+
+        MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("refreshToken", initialRefresh))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.data.refreshExpiresAt").isNotEmpty())
+                .andReturn();
+        JsonNode renewedSession = readData(refreshResult);
+        String renewedAccess = renewedSession.path("token").asText();
+        String renewedRefresh = renewedSession.path("refreshToken").asText();
+        assertNotEquals(initialAccess, renewedAccess);
+        assertNotEquals(initialRefresh, renewedRefresh);
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(renewedAccess)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(email));
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("refreshToken", initialRefresh))))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("refreshToken", renewedRefresh))))
+                .andExpect(status().isUnauthorized());
+
+        JsonNode loggedInAgain = login(email);
+        String latestAccess = loggedInAgain.path("token").asText();
+        String latestRefresh = loggedInAgain.path("refreshToken").asText();
+        mockMvc.perform(post("/api/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(latestAccess))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("refreshToken", latestRefresh))))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("refreshToken", latestRefresh))))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(latestAccess)))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+
+    @Test
     void shouldManageOwnerOnlyAvatarAndProfileWithoutRequiringSpace() throws Exception {
         String user = registerAndLogin("avatar-user");
         String otherUser = registerAndLogin("avatar-other");
@@ -262,7 +321,10 @@ class SpaceIsolationIntegrationTest {
     }
 
     private String registerAndLogin(String prefix) throws Exception {
-        String email = register(prefix);
+        return login(register(prefix)).path("token").asText();
+    }
+
+    private JsonNode login(String email) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -271,9 +333,9 @@ class SpaceIsolationIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andReturn();
-        String token = readData(result).path("token").asText();
-        assertTrue(token.startsWith("eyJ"));
-        return token;
+        JsonNode data = readData(result);
+        assertTrue(data.path("token").asText().startsWith("eyJ"));
+        return data;
     }
 
     private String register(String prefix) throws Exception {

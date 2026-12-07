@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.util.UUID;
 
 @Service
 public class AuthService {
@@ -28,6 +29,7 @@ public class AuthService {
     private final JwtProperties jwtProperties;
     private final LoginRateLimiter loginRateLimiter;
     private final StringRedisTemplate redisTemplate;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthService(
             UserMapper userMapper,
@@ -35,7 +37,8 @@ public class AuthService {
             JwtService jwtService,
             JwtProperties jwtProperties,
             LoginRateLimiter loginRateLimiter,
-            StringRedisTemplate redisTemplate
+            StringRedisTemplate redisTemplate,
+            RefreshTokenService refreshTokenService
     ) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
@@ -43,6 +46,7 @@ public class AuthService {
         this.jwtProperties = jwtProperties;
         this.loginRateLimiter = loginRateLimiter;
         this.redisTemplate = redisTemplate;
+        this.refreshTokenService = refreshTokenService;
     }
 
     @Transactional
@@ -70,11 +74,28 @@ public class AuthService {
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "邮箱或密码不正确");
         }
 
-        JwtService.IssuedToken issuedToken = jwtService.issue(user.getId(), user.getEmail());
+        return issueSession(user, UUID.randomUUID().toString());
+    }
+
+    public TokenResponse refresh(String refreshToken, String ip) {
+        loginRateLimiter.checkRefresh(ip);
+        RefreshTokenService.RefreshSession session = refreshTokenService.consume(refreshToken);
+        User user = userMapper.selectById(session.userId());
+        if (user == null || user.getDeleted() != 0 || user.getStatus() == null || user.getStatus() != 1) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "登录状态已失效，请重新登录");
+        }
+        return issueSession(user, session.familyId());
+    }
+
+    private TokenResponse issueSession(User user, String familyId) {
+        JwtService.IssuedToken accessToken = jwtService.issue(user.getId(), user.getEmail());
+        RefreshTokenService.IssuedRefreshToken refreshToken = refreshTokenService.issue(user.getId(), familyId);
         return new TokenResponse(
-                issuedToken.token(),
+                accessToken.token(),
                 "Bearer",
-                issuedToken.expiresAt(),
+                accessToken.expiresAt(),
+                refreshToken.token(),
+                refreshToken.expiresAt(),
                 toVO(user)
         );
     }
@@ -87,9 +108,13 @@ public class AuthService {
         return toVO(user);
     }
 
-    public void logout(Long userId, String tokenId) {
-        String key = "auth:logout:" + userId + ":" + tokenId;
-        redisTemplate.opsForValue().set(key, "1", Duration.ofMinutes(jwtProperties.accessTokenMinutes() + 1));
+    public void logout(Long userId, String tokenId, String refreshToken) {
+        try {
+            refreshTokenService.revoke(refreshToken);
+        } finally {
+            String key = "auth:logout:" + userId + ":" + tokenId;
+            redisTemplate.opsForValue().set(key, "1", Duration.ofMinutes(jwtProperties.accessTokenMinutes() + 1));
+        }
     }
 
     private UserVO toVO(User user) {

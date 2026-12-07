@@ -1,6 +1,7 @@
 package com.ourgalaxy.auth;
 
 import com.ourgalaxy.auth.dto.LoginRequest;
+import com.ourgalaxy.auth.dto.RefreshTokenRequest;
 import com.ourgalaxy.auth.dto.RegisterRequest;
 import com.ourgalaxy.auth.dto.TokenResponse;
 import com.ourgalaxy.auth.dto.UserVO;
@@ -36,14 +37,25 @@ public class AuthController {
         return ApiResponse.success(authService.login(request, ip));
     }
 
+    @PostMapping("/refresh")
+    public ApiResponse<TokenResponse> refresh(
+            @Valid @RequestBody RefreshTokenRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        return ApiResponse.success(authService.refresh(request.refreshToken(), servletRequest.getRemoteAddr()));
+    }
+
     @GetMapping("/me")
     public ApiResponse<UserVO> me(@AuthenticationPrincipal JwtPrincipal principal) {
         return ApiResponse.success(authService.me(principal.userId()));
     }
 
     @PostMapping("/logout")
-    public ApiResponse<Void> logout(@AuthenticationPrincipal JwtPrincipal principal) {
-        authService.logout(principal.userId(), principal.tokenId());
+    public ApiResponse<Void> logout(
+            @AuthenticationPrincipal JwtPrincipal principal,
+            @RequestBody(required = false) RefreshTokenRequest request
+    ) {
+        authService.logout(principal.userId(), principal.tokenId(), request == null ? null : request.refreshToken());
         return ApiResponse.success();
     }
 }

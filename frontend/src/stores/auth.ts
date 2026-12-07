@@ -1,9 +1,11 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  ApiError,
   clearStoredToken,
+  getStoredRefreshToken,
   getStoredToken,
-  setStoredToken,
+  setStoredSession,
 } from '@/api/http'
 import {
   fetchMe,
@@ -14,7 +16,7 @@ import {
   type LoginInput,
   type RegisterInput,
 } from '@/api/auth'
-import type { AuthUser, UserProfileInput } from '@/types/api'
+import type { AuthUser, TokenResponse, UserProfileInput } from '@/types/api'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(getStoredToken())
@@ -23,6 +25,20 @@ export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
   const error = ref('')
   const isAuthenticated = computed(() => Boolean(token.value && user.value))
+
+  function applySession(result: TokenResponse): void {
+    token.value = result.token
+    user.value = result.user
+    initialized.value = true
+    setStoredSession(result.token, result.refreshToken, result.expiresAt)
+  }
+
+  function clearSession(): void {
+    token.value = null
+    user.value = null
+    initialized.value = true
+    clearStoredToken()
+  }
 
   async function bootstrap(force = false): Promise<void> {
     if (initialized.value && !force) return
@@ -36,9 +52,9 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       user.value = await fetchMe()
     } catch (cause) {
-      user.value = null
-      token.value = null
-      clearStoredToken()
+      if (cause instanceof ApiError && cause.status === 401) {
+        clearSession()
+      }
       error.value = cause instanceof Error ? cause.message : '登录状态校验失败'
     } finally {
       loading.value = false
@@ -51,10 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = ''
     try {
       const result = await loginRequest(input)
-      token.value = result.token
-      user.value = result.user
-      initialized.value = true
-      setStoredToken(result.token)
+      applySession(result)
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '登录失败'
       throw cause
@@ -69,10 +82,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await registerRequest(input)
       const result = await loginRequest({ email: input.email, password: input.password })
-      token.value = result.token
-      user.value = result.user
-      initialized.value = true
-      setStoredToken(result.token)
+      applySession(result)
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '注册失败'
       throw cause
@@ -96,12 +106,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout(): Promise<void> {
     try {
-      if (token.value) await logoutRequest()
+      if (token.value) await logoutRequest(getStoredRefreshToken() || undefined)
     } finally {
-      token.value = null
-      user.value = null
-      initialized.value = true
-      clearStoredToken()
+      clearSession()
     }
   }
 
@@ -117,5 +124,7 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     updateProfile,
     logout,
+    applySession,
+    clearSession,
   }
 })
