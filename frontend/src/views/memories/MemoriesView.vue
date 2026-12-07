@@ -8,6 +8,7 @@ import MemoryDetailPanel from '@/components/memories/MemoryDetailPanel.vue'
 import SpaceSetupDialog from '@/components/SpaceSetupDialog.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import UserProfileDialog from '@/components/UserProfileDialog.vue'
+import AiCompanionDialog from '@/components/AiCompanionDialog.vue'
 import { cancelWarp } from '@/utils/warpNavigation'
 import { fetchCurrentSpace } from '@/api/spaces'
 import { deleteMemory, fetchMemories, fetchMemory } from '@/api/memories'
@@ -26,6 +27,7 @@ const detailOpen = ref(false)
 const formOpen = ref(false)
 const spaceDialogOpen = ref(false)
 const profileDialogOpen = ref(false)
+const aiDialogOpen = ref(false)
 const editingMemory = ref<Memory | null>(null)
 const sceneRef = ref<InstanceType<typeof MemoryGalaxyScene>>()
 let requestId = 0
@@ -97,8 +99,14 @@ async function handleSaved() {
   await load()
 }
 
+
 async function handleSpaceChanged() {
   await load()
+}
+
+function openPersonalProfile() {
+  aiDialogOpen.value = false
+  profileDialogOpen.value = true
 }
 
 async function confirmDelete(memory: Memory) {
@@ -143,6 +151,7 @@ onBeforeUnmount(() => {
       :selected-id="selectedId"
       @select="selectMemory"
     />
+
 
     <div v-if="loading" class="galaxy-state" role="status">
       <span class="state-orbit" />
@@ -191,10 +200,20 @@ onBeforeUnmount(() => {
           <path d="M12 2V4M12 20V22M2 12H4M20 12H22" />
         </svg>
       </button>
-      <button type="button" class="profile-control" aria-label="个人资料" title="个人资料" @click="profileDialogOpen = true">
-        <UserAvatar :file-id="auth.user?.avatarFileId || null" :name="auth.user?.nickname || '星'" :size="22" />
-      </button>
     </nav>
+
+    <button
+      v-if="hasSpace && !loading && !error"
+      type="button"
+      class="ai-orbit-control"
+      aria-label="打开 AI 伴侣对话"
+      title="AI 伴侣"
+      @click="aiDialogOpen = true"
+    >
+      <span class="ai-orbit-ring" aria-hidden="true" />
+      <UserAvatar :file-id="auth.user?.avatarFileId || null" :name="auth.user?.nickname || '星'" :size="28" />
+      <span class="ai-orbit-label">AI 伴侣</span>
+    </button>
 
     <MemoryDetailPanel
       :model-value="detailOpen"
@@ -205,6 +224,7 @@ onBeforeUnmount(() => {
     />
     <MemoryFormDialog v-model="formOpen" :memory="editingMemory" @saved="handleSaved" />
     <SpaceSetupDialog v-model="spaceDialogOpen" @changed="handleSpaceChanged" />
+    <AiCompanionDialog v-model="aiDialogOpen" @edit-profile="openPersonalProfile" />
     <UserProfileDialog v-model="profileDialogOpen" />
   </main>
 </template>
@@ -226,15 +246,44 @@ onBeforeUnmount(() => {
 }
 
 .universe-backdrop {
+  overflow: hidden;
   background:
-    radial-gradient(circle at 18% 22%, rgba(45, 63, 108, 0.14), transparent 34%),
-    radial-gradient(circle at 78% 70%, rgba(73, 46, 86, 0.12), transparent 36%),
+    radial-gradient(circle at 18% 22%, rgba(45, 63, 108, 0.22), transparent 38%),
+    radial-gradient(circle at 78% 70%, rgba(73, 46, 86, 0.2), transparent 40%),
+    radial-gradient(circle at 52% 48%, rgba(24, 55, 70, 0.14), transparent 44%),
     #03050b;
+}
+
+.universe-backdrop::before {
+  position: absolute;
+  inset: -28%;
+  background:
+    radial-gradient(ellipse at 32% 42%, rgba(74, 56, 139, 0.22), transparent 38%),
+    radial-gradient(ellipse at 68% 58%, rgba(35, 112, 126, 0.17), transparent 40%),
+    radial-gradient(ellipse at 56% 18%, rgba(109, 71, 62, 0.11), transparent 34%);
+  content: '';
+  transform: rotate(-8deg);
+  animation: universe-drift 38s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.universe-backdrop::after {
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(ellipse at 50% 56%, rgba(82, 94, 168, 0.1), transparent 54%),
+    linear-gradient(118deg, transparent 28%, rgba(72, 139, 174, 0.055) 43%, transparent 58%);
+  content: '';
+  transform: rotate(7deg);
+  animation: universe-aurora 28s ease-in-out infinite alternate;
+  will-change: transform;
 }
 
 .universe-vignette {
   z-index: 1;
-  background: radial-gradient(ellipse at center, transparent 46%, rgba(1, 3, 8, 0.4) 100%);
+  background:
+    linear-gradient(180deg, rgba(2, 4, 10, 0.16), transparent 24%, transparent 72%, rgba(2, 4, 10, 0.28)),
+    radial-gradient(ellipse at center, transparent 42%, rgba(1, 3, 8, 0.46) 100%);
 }
 
 .galaxy-state {
@@ -347,6 +396,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 22px rgba(216, 187, 128, 0.3);
 }
 
+
 .galaxy-controls {
   position: absolute;
   bottom: max(24px, env(safe-area-inset-bottom));
@@ -413,8 +463,95 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.ai-orbit-control {
+  position: absolute;
+  right: max(26px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  z-index: 7;
+  display: flex;
+  min-width: 48px;
+  height: 48px;
+  padding: 7px 14px 7px 8px;
+  align-items: center;
+  border: 1px solid rgba(216, 187, 128, 0.2);
+  border-radius: 999px;
+  background: rgba(7, 10, 20, 0.68);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3), 0 0 28px rgba(216, 187, 128, 0.06);
+  color: #d8c29b;
+  cursor: pointer;
+  gap: 9px;
+  opacity: 0.76;
+  backdrop-filter: blur(18px);
+  transition: opacity 220ms ease, border-color 220ms ease, transform 220ms ease;
+}
+
+.ai-orbit-control:hover,
+.ai-orbit-control:focus-visible {
+  border-color: rgba(216, 187, 128, 0.42);
+  outline: none;
+  opacity: 1;
+  transform: translateY(-2px);
+}
+
+.ai-orbit-ring {
+  position: absolute;
+  inset: -4px;
+  border: 1px solid rgba(216, 187, 128, 0.11);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.ai-orbit-ring::after {
+  position: absolute;
+  top: -2px;
+  right: 9px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #d8bb80;
+  box-shadow: 0 0 10px rgba(216, 187, 128, 0.7);
+  content: '';
+}
+
+.ai-orbit-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .universe-backdrop::before,
+  .universe-backdrop::after {
+    animation: none;
+  }
+
+  .ai-orbit-control {
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(78px, env(safe-area-inset-bottom));
+    min-width: 44px;
+    height: 44px;
+    padding: 6px;
+  }
+
+  .ai-orbit-label {
+    display: none;
+  }
+}
+
 @keyframes state-orbit {
   to { transform: rotate(360deg); }
+}
+
+@keyframes universe-drift {
+  0% { transform: rotate(-8deg) translate3d(-2%, -1%, 0) scale(1); }
+  50% { transform: rotate(-4deg) translate3d(2%, 1.5%, 0) scale(1.035); }
+  100% { transform: rotate(-10deg) translate3d(-1%, 2%, 0) scale(1.02); }
+}
+
+@keyframes universe-aurora {
+  0% { transform: rotate(7deg) translate3d(-3%, 2%, 0) scale(1); opacity: 0.65; }
+  50% { transform: rotate(2deg) translate3d(2%, -1%, 0) scale(1.06); opacity: 1; }
+  100% { transform: rotate(11deg) translate3d(3%, 1%, 0) scale(1.02); opacity: 0.78; }
 }
 
 @media (hover: none) {
@@ -424,6 +561,11 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .universe-backdrop::before,
+  .universe-backdrop::after {
+    animation: none;
+  }
+
   .state-orbit {
     animation: none;
   }

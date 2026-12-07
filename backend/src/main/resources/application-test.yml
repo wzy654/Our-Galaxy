@@ -15,3 +15,9 @@ spring:
 app:
   file:
     local-root: ${TEST_FILE_ROOT:./target/test-uploads}
+  ai:
+    api-key: test-key
+    base-url: http://127.0.0.1:9
+    model: deepseek-flash
+    connect-timeout: 1s
+    read-timeout: 2s

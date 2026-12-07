@@ -73,6 +73,18 @@ app:
     max-size-bytes: ${FILE_MAX_SIZE_BYTES:10485760}
   couple:
     invitation-expire-hours: ${COUPLE_INVITATION_EXPIRE_HOURS:168}
+  ai:
+    api-key: ${LLM_API_KEY:}
+    base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+    model: ${LLM_MODEL:deepseek-flash}
+    connect-timeout: ${LLM_CONNECT_TIMEOUT:10s}
+    read-timeout: ${LLM_READ_TIMEOUT:60s}
+    max-context-messages: ${AI_MAX_CONTEXT_MESSAGES:12}
+    max-context-chars: ${AI_MAX_CONTEXT_CHARS:45000}
+    max-profile-chars: ${AI_MAX_PROFILE_CHARS:20000}
+    max-message-chars: ${AI_MAX_MESSAGE_CHARS:4000}
+    max-memory-entries: ${AI_MAX_MEMORY_ENTRIES:30}
+    max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:2048}
 
 logging:
   level:
