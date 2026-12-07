@@ -1,7 +1,5 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import 'element-plus/dist/index.css'
 import App from './App.vue'
 import router from './router'
 import {
@@ -18,7 +16,7 @@ import './assets/styles/main.scss'
 document.documentElement.classList.add('dark')
 
 const pinia = createPinia()
-createApp(App).use(pinia).use(ElementPlus).use(router).mount('#app')
+createApp(App).use(pinia).use(router).mount('#app')
 
 window.addEventListener(AUTH_REFRESHED_EVENT, (event) => {
   const result = (event as CustomEvent<TokenResponse>).detail

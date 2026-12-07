@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { uploadAvatar } from '@/api/files'
 import { useAuthStore } from '@/stores/auth'

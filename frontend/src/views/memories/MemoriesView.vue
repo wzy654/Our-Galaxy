@@ -1,20 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import MemoryGalaxyScene from '@/components/memories/MemoryGalaxyScene.vue'
-import MemoryFormDialog from '@/components/memories/MemoryFormDialog.vue'
-import MemoryDetailPanel from '@/components/memories/MemoryDetailPanel.vue'
-import SpaceSetupDialog from '@/components/SpaceSetupDialog.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import UserProfileDialog from '@/components/UserProfileDialog.vue'
-import AiCompanionDialog from '@/components/AiCompanionDialog.vue'
 import { cancelWarp } from '@/utils/warpNavigation'
 import { fetchCurrentSpace } from '@/api/spaces'
 import { deleteMemory, fetchMemories, fetchMemory, updateMemoryPosition } from '@/api/memories'
 import { useAuthStore } from '@/stores/auth'
 import type { Memory } from '@/types/api'
 import type { MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
+
+const MemoryFormDialog = defineAsyncComponent(() => import('@/components/memories/MemoryFormDialog.vue'))
+const MemoryDetailPanel = defineAsyncComponent(() => import('@/components/memories/MemoryDetailPanel.vue'))
+const SpaceSetupDialog = defineAsyncComponent(() => import('@/components/SpaceSetupDialog.vue'))
+const UserProfileDialog = defineAsyncComponent(() => import('@/components/UserProfileDialog.vue'))
+const AiCompanionDialog = defineAsyncComponent(() => import('@/components/AiCompanionDialog.vue'))
 
 const router = useRouter()
 const auth = useAuthStore()

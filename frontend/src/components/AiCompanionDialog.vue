@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchAiCompanion,
   resetAiConversation,

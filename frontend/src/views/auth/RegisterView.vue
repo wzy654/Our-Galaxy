@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import type { FormRules } from 'element-plus'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -14,7 +14,7 @@ const form = reactive({
   password: '',
 })
 
-const rules = {
+const rules: FormRules = {
   nickname: [
     { required: true, message: '请输入昵称', trigger: 'blur' },
     { max: 64, message: '昵称不能超过 64 个字符', trigger: 'blur' },

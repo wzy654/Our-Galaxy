@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import UserAvatar from '@/components/UserAvatar.vue'
 import UserProfileDialog from '@/components/UserProfileDialog.vue'
 import { useAuthStore } from '@/stores/auth'

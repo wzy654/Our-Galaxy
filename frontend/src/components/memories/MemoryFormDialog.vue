@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import MemoryImage from '@/components/MemoryImage.vue'
 import { uploadImage } from '@/api/files'
 import { createMemory, updateMemory } from '@/api/memories'
