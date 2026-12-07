@@ -36,6 +36,7 @@ export interface AiConversation {
   partner: AiPartner | null
   messages: AiMessage[]
   aiConfigured: boolean
+  sharedMemoryCount: number
 }
 
 export interface AiCompanion {

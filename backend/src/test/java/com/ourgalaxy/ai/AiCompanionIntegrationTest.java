@@ -6,6 +6,7 @@ import com.ourgalaxy.ai.client.CompanionModelClient;
 import com.ourgalaxy.ai.client.ModelCompletion;
 import com.ourgalaxy.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -149,6 +150,56 @@ class AiCompanionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.version").value(4))
                 .andExpect(jsonPath("$.data.content").value(manualProfile.strip()));
+    }
+
+    @Test
+    void shouldInjectRealSharedMemoriesIntoModelPrompt() throws Exception {
+        String owner = registerAndLogin("ai-memory-owner");
+        String partner = registerAndLogin("ai-memory-partner");
+        createSpace(owner, "AI 回忆测试宇宙");
+        joinSpace(partner, createInvitation(owner));
+
+        mockMvc.perform(post("/api/memories")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "title", "第一次一起看海",
+                                "content", "那天傍晚我们在海边等到日落，浪很大。",
+                                "eventDate", "2026-05-20",
+                                "locationName", "东海岸",
+                                "starType", "CLASSIC",
+                                "tags", List.of("旅行", "海"),
+                                "mediaFileIds", List.of()
+                        ))))
+                .andExpect(status().isOk());
+
+        MvcResult companion = mockMvc.perform(get("/api/ai/companion")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.conversation.sharedMemoryCount").value(1))
+                .andReturn();
+
+        ArgumentCaptor<List> promptCaptor = ArgumentCaptor.forClass(List.class);
+        when(modelClient.complete(promptCaptor.capture())).thenReturn(new ModelCompletion(
+                "{\"reply\":\"我记得那天我们在海边等到日落。\",\"memory\":{\"shouldSave\":false,\"entry\":\"\"}}",
+                30,
+                "stop"
+        ));
+
+        mockMvc.perform(post("/api/ai/conversation/messages")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of("content", "还记得我们第一次看海吗"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.assistantMessage.content").value("我记得那天我们在海边等到日落。"));
+
+        String prompt = objectMapper.writeValueAsString(promptCaptor.getValue());
+        assertTrue(prompt.contains("shared_memories"), prompt);
+        assertTrue(prompt.contains("第一次一起看海"), prompt);
+        assertTrue(prompt.contains("东海岸"), prompt);
+        assertTrue(prompt.contains("旅行"), prompt);
+        assertTrue(prompt.contains("那天傍晚我们在海边等到日落"), prompt);
+        assertTrue(companion.getResponse().getContentAsString().contains("sharedMemoryCount"));
     }
 
     @Test

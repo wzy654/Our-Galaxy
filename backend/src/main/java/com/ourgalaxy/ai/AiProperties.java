@@ -17,7 +17,8 @@ public record AiProperties(
         int maxProfileChars,
         int maxMessageChars,
         int maxMemoryEntries,
-        int maxOutputTokens
+        int maxOutputTokens,
+        int maxSharedMemories
 ) {
     private static final String DEFAULT_BASE_URL = "https://api.deepseek.com";
 
@@ -34,6 +35,7 @@ public record AiProperties(
         if (maxMessageChars <= 0) maxMessageChars = 4_000;
         if (maxMemoryEntries <= 0) maxMemoryEntries = 30;
         if (maxOutputTokens <= 0) maxOutputTokens = 2_048;
+        if (maxSharedMemories <= 0) maxSharedMemories = 30;
     }
 
     public boolean configured() {

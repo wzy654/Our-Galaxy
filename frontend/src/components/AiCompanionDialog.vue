@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import UserAvatar from '@/components/UserAvatar.vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchAiCompanion,
   resetAiConversation,
@@ -46,6 +46,7 @@ const partnerName = computed(() => partner.value?.nickname || '你的 AI 伴侣'
 const messages = computed(() => conversation.value?.messages || [])
 const profileDirty = computed(() => Boolean(profile.value) && profileDraft.value !== profile.value?.content)
 const memoryCount = computed(() => profile.value?.revisions.filter((revision) => revision.source === 'AI').length || 0)
+const sharedMemoryCount = computed(() => conversation.value?.sharedMemoryCount || 0)
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && Boolean(conversation.value?.aiConfigured))
 
 const sourceLabels: Record<AiProfileRevision['source'], string> = {
@@ -282,6 +283,7 @@ function scrollToBottom(smooth = true) {
             <i aria-hidden="true" />
             虚拟伴侣
             <span v-if="profile">· 档案 v{{ profile.version }}</span>
+            <span v-if="sharedMemoryCount">· 已读 {{ sharedMemoryCount }} 段回忆</span>
           </small>
         </div>
         <div class="header-actions">

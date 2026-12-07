@@ -21,3 +21,4 @@ app:
     model: deepseek-flash
     connect-timeout: 1s
     read-timeout: 2s
+    max-shared-memories: 5

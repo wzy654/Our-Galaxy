@@ -47,7 +47,7 @@ class DeepSeekClientTest {
                     "deepseek-flash",
                     null,
                     null,
-                    0, 0, 0, 0, 0, 0
+                    0, 0, 0, 0, 0, 0, 0
             );
             DeepSeekClient client = new DeepSeekClient(properties, new ObjectMapper());
             ModelCompletion completion = client.complete(List.of(new LlmMessage("user", "你好")));

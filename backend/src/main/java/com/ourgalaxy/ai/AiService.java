@@ -15,6 +15,8 @@ import com.ourgalaxy.ai.dto.SendMessageRequest;
 import com.ourgalaxy.ai.dto.SendMessageResponse;
 import com.ourgalaxy.ai.dto.UpdateProfileRequest;
 import com.ourgalaxy.common.exception.BusinessException;
+import com.ourgalaxy.memory.MemoryDigest;
+import com.ourgalaxy.memory.MemoryDigestService;
 import com.ourgalaxy.space.CoupleMember;
 import com.ourgalaxy.space.CoupleMemberMapper;
 import com.ourgalaxy.space.SpaceService;
@@ -51,6 +53,7 @@ public class AiService {
     private final AiMessageMapper messageMapper;
     private final AiRecordMapper recordMapper;
     private final SpaceService spaceService;
+    private final MemoryDigestService memoryDigestService;
     private final CoupleMemberMapper memberMapper;
     private final UserMapper userMapper;
     private final CompanionModelClient modelClient;
@@ -66,6 +69,7 @@ public class AiService {
             AiMessageMapper messageMapper,
             AiRecordMapper recordMapper,
             SpaceService spaceService,
+            MemoryDigestService memoryDigestService,
             CoupleMemberMapper memberMapper,
             UserMapper userMapper,
             CompanionModelClient modelClient,
@@ -79,6 +83,7 @@ public class AiService {
         this.messageMapper = messageMapper;
         this.recordMapper = recordMapper;
         this.spaceService = spaceService;
+        this.memoryDigestService = memoryDigestService;
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
         this.modelClient = modelClient;
@@ -93,7 +98,14 @@ public class AiService {
             AiPartnerVO partner = findPartner(coupleId, userId);
             AiProfile profile = getOrCreateProfile(coupleId, userId, partner);
             AiConversation conversation = getOrCreateConversation(coupleId, userId);
-            return new CompanionVO(toProfileVO(profile), toConversationVO(conversation, partner));
+            int sharedMemoryCount = memoryDigestService.recentDigests(
+                    coupleId,
+                    properties.maxSharedMemories()
+            ).size();
+            return new CompanionVO(
+                    toProfileVO(profile),
+                    toConversationVO(conversation, partner, sharedMemoryCount)
+            );
         });
     }
 
@@ -230,11 +242,16 @@ public class AiService {
         AiMessage userMessage = insertMessage(
                 conversation.getId(), coupleId, userId, "USER", content, profile.getVersion()
         );
+        List<MemoryDigest> sharedMemories = memoryDigestService.recentDigests(
+                coupleId,
+                properties.maxSharedMemories()
+        );
         List<LlmMessage> messages = CompanionPromptFactory.buildMessages(
                 profile.getContentMd(),
                 currentUserName(userId),
                 partner == null ? "尚未加入" : partner.nickname(),
                 LocalDate.now(ZoneOffset.UTC),
+                sharedMemories,
                 history,
                 content,
                 properties.maxContextMessages(),
@@ -450,6 +467,14 @@ public class AiService {
     }
 
     private AiConversationVO toConversationVO(AiConversation conversation, AiPartnerVO partner) {
+        return toConversationVO(conversation, partner, 0);
+    }
+
+    private AiConversationVO toConversationVO(
+            AiConversation conversation,
+            AiPartnerVO partner,
+            int sharedMemoryCount
+    ) {
         List<AiMessage> descending = messageMapper.selectList(Wrappers.<AiMessage>lambdaQuery()
                 .eq(AiMessage::getConversationId, conversation.getId())
                 .orderByDesc(AiMessage::getId)
@@ -460,7 +485,8 @@ public class AiService {
                 conversation.getTitle(),
                 partner,
                 descending.stream().map(AiService::toMessageVO).toList(),
-                properties.configured()
+                properties.configured(),
+                sharedMemoryCount
         );
     }
 

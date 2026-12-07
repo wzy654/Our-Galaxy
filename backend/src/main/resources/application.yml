@@ -84,6 +84,7 @@ app:
     max-profile-chars: ${AI_MAX_PROFILE_CHARS:20000}
     max-message-chars: ${AI_MAX_MESSAGE_CHARS:4000}
     max-memory-entries: ${AI_MAX_MEMORY_ENTRIES:30}
+    max-shared-memories: ${AI_MAX_SHARED_MEMORIES:30}
     max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:2048}
 
 logging:

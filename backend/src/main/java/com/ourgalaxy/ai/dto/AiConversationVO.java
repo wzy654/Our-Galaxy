@@ -7,6 +7,7 @@ public record AiConversationVO(
         String title,
         AiPartnerVO partner,
         List<AiMessageVO> messages,
-        boolean aiConfigured
+        boolean aiConfigured,
+        int sharedMemoryCount
 ) {
 }
