@@ -2,15 +2,19 @@
 
 专属于两个人的私人数字记忆空间。核心理念：**记录过去，陪伴现在，创造未来。**
 
-当前已完成 **Phase 1：账号、空间与共同回忆 MVP**，并完成电影感宇宙首页、穿梭过渡和沉浸式三维回忆星海。前后端可连接真实 MySQL 8 与 Redis，支持注册登录、JWT 退出失效、情侣空间邀请、回忆 CRUD、标签、受控图片上传、个人昵称修改和头像上传；前端仅保留首页与纯沉浸式三维星海，空间创建、加入、邀请和个人资料收进轻量弹窗。时间胶囊、AI、地图与年度报告尚未实现。
+当前已完成 **账号、空间与共同回忆 MVP**，并在其上落地了刷新令牌体系、三维星图坐标持久化和 AI 虚拟伴侣。电影感宇宙首页、穿梭过渡和沉浸式三维回忆星海是前端的主线体验；空间创建、加入、邀请、个人资料和 AI 对话都收进轻量弹窗，不打断沉浸感。
+
+前后端连接真实 MySQL 8 与 Redis，支持注册登录、访问令牌自动续期与轮换、退出即失效、情侣空间邀请、回忆 CRUD、标签、受控图片上传、回忆图片拖拽定位、个人昵称与头像管理，以及带长期记忆档案的 AI 伴侣对话。AI 伴侣每轮对话都会读取当前空间的真实回忆作为上下文，可以自然地引用你们一起经历过的事，而不是凭空编造。时间胶囊、地点地图、年度报告与未来模拟器尚未实现。
 
 ## 技术架构
 
-- 前端：Vue 3、TypeScript、Vite、Pinia、Vue Router、Axios、Element Plus、SCSS、Three.js
+- 前端：Vue 3、TypeScript、Vite、Pinia、Vue Router、Axios、Element Plus（按需引入）、SCSS、Three.js
 - 后端：Java 17、Spring Boot 3、Maven Wrapper、MyBatis Plus、Spring Security、JWT、Flyway
 - 数据：MySQL 8、Redis
 - 接口：统一 `/api` 前缀、`ApiResponse<T>` 统一响应、SpringDoc OpenAPI
 - 文件：本地存储、真实图片内容校验、空间成员鉴权下载；头像使用个人隔离路径，仅本人可读取和设置
+- 鉴权：短期访问令牌 + 长期刷新令牌，刷新令牌单次使用、轮换发放，检测到重放即撤销整个令牌家族
+- AI：OpenAI 兼容协议接入 DeepSeek，伴侣档案用 Markdown 维护并支持版本回滚，长期记忆由模型结构化输出后写回档案；每轮对话自动注入当前空间的真实回忆摘要
 - 部署：Docker Compose 为可选开发方式；当前验收使用本机便携式 MySQL/Redis，不依赖 Docker
 
 ## 目录结构
@@ -19,10 +23,11 @@
 Our Galaxy/
 ├── backend/
 │   ├── src/main/java/com/ourgalaxy/
-│   │   ├── auth/               # 注册、登录、退出、JWT 与限流
+│   │   ├── ai/                 # AI 伴侣：档案、版本、对话、模型客户端
+│   │   ├── auth/               # 注册、登录、刷新、退出、JWT 与限流
 │   │   ├── common/             # 安全配置、统一响应、异常与实体基类
 │   │   ├── file/               # 上传、图片校验、鉴权下载
-│   │   ├── memory/             # 回忆、图片关联与标签
+│   │   ├── memory/             # 回忆、图片关联、标签、星图坐标与 AI 摘要
 │   │   ├── space/              # 空间、成员与邀请
 │   │   ├── system/             # 健康检查
 │   │   └── user/               # 用户
@@ -31,6 +36,7 @@ Our Galaxy/
 │   │   ├── application-test.yml
 │   │   └── db/migration/       # Flyway 迁移
 │   ├── src/test/java/com/ourgalaxy/
+│   │   ├── ai/                 # AI 档案、提示词、记忆与客户端单元测试
 │   │   ├── integration/        # 真实 MySQL/Redis 集成测试
 │   │   └── system/             # 安全与健康检查测试
 │   ├── Dockerfile
@@ -39,11 +45,15 @@ Our Galaxy/
 ├── frontend/
 │   ├── src/
 │   │   ├── api/                # Axios 与业务 API
+│   │   ├── types/               # 接口类型与自动生成的组件声明
 │   │   ├── assets/styles/      # 设计 Token 与全局样式
-│   │   ├── components/         # 页头、鉴权图片组件
+│   │   ├── components/         # 页头、鉴权图片、空间/资料/AI 弹窗
+│   │   ├── components/cosmic/  # 宇宙背景与穿梭过渡
+│   │   ├── components/memories/# 回忆表单、详情与三维星图场景
 │   │   ├── router/             # 路由与认证守卫
 │   │   ├── stores/             # Pinia 状态
 │   │   ├── types/
+│   │   ├── utils/              # Three.js 场景与导航工具
 │   │   └── views/              # 首页、认证、回忆
 │   ├── Dockerfile
 │   ├── package.json
@@ -81,10 +91,14 @@ cp .env.example .env
 | `DB_PASSWORD` | MySQL 应用账号密码 |
 | `REDIS_PASSWORD` | Redis 访问密码 |
 | `JWT_SECRET` | JWT 签名密钥，至少 32 字节 |
+| `JWT_ACCESS_TOKEN_MINUTES` | 访问令牌有效期，默认 30 分钟 |
+| `JWT_REFRESH_TOKEN_DAYS` | 刷新令牌有效期，默认 7 天（取值范围 1-90） |
+| `LLM_API_KEY` | AI 伴侣的模型服务密钥；留空时 AI 功能返回"服务未配置" |
+| `AI_MAX_SHARED_MEMORIES` | 每轮注入 AI 的真实回忆条数上限，默认 30 |
 | `TEST_DB_NAME` | 集成测试数据库，默认 `our_galaxy_test` |
 | `TEST_REDIS_DATABASE` | 集成测试 Redis 逻辑库，默认 `15` |
 
-其他变量及默认值见 `.env.example`。不要提交 `.env`，也不要把密钥写入前端代码。
+其余 AI 相关变量（`LLM_BASE_URL`、`LLM_MODEL`、上下文长度与输出 token 上限等）见 `.env.example`。不要提交 `.env`，也不要把密钥写入前端代码。
 
 Maven 和 Java 子进程不会自动读取 `.env`。在 Git Bash 中必须先导出：
 
@@ -151,7 +165,7 @@ export JAVA_HOME="D:/JDK"
 
 其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
 
-应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V2_...sql` 等版本文件。
+应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V5_...sql` 等版本文件。
 
 ### 2. 启动前端
 
@@ -167,7 +181,7 @@ npm run dev
 
 ## Docker Compose（可选）
 
-当前 Phase 1 验收没有使用 Docker。填写 `.env` 后，也可选择容器化开发环境：
+当前验收没有使用 Docker。填写 `.env` 后，也可选择容器化开发环境：
 
 ```bash
 docker compose up --build -d
@@ -186,14 +200,18 @@ docker compose logs -f backend
 
 主要接口：
 
-- `POST /api/auth/register`、`POST /api/auth/login`
+- `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/refresh`
 - `GET /api/auth/me`、`POST /api/auth/logout`
 - `GET /api/spaces/current`、`POST /api/spaces`
 - `POST /api/spaces/invitations`、`POST /api/spaces/join`
 - `GET/POST /api/memories`
 - `GET/PUT/DELETE /api/memories/{id}`
+- `PATCH /api/memories/{id}/position`
 - `POST /api/files`、`POST /api/files/avatar`、`GET /api/files/{id}`
 - `PUT /api/users/me`
+- `GET /api/ai/companion`、`POST /api/ai/conversation/messages`（`GET` 返回 `sharedMemoryCount`）
+- `PUT /api/ai/profile`、`POST /api/ai/profile/revisions/{version}/restore`
+- `POST /api/ai/conversation/reset`
 
 统一响应示例：
 
@@ -218,10 +236,13 @@ docker compose logs -f backend
 - 所有详情、修改、删除和文件查询都带当前空间条件。
 - 创建空间和加入空间使用用户行锁、空间行锁与邀请行锁，限制每个用户一个空间、每个空间最多两名成员。
 - 登录使用 Redis 限流；退出后将 token ID 写入 Redis 拒绝列表，原 token 立即失效。
+- 刷新令牌一次只能用一次，刷新时轮换发放新令牌；旧令牌被重放时整个令牌家族立即撤销。
 - 回忆文件访问必须验证当前空间成员关系；头像文件使用 `purpose=AVATAR` 和 `couple_id=NULL`，仅上传者本人可读取和设置。
 - `purpose=MEMORY` 与 `purpose=AVATAR` 互斥：头像不能挂到回忆，回忆图片不能设为头像。
 - 前端使用 Authorization 请求获取 Blob，不把文件 URL 当作公开资源。
 - 图片仅支持 JPEG/PNG/GIF，校验真实文件内容、大小和像素数，物理文件名随机化。
+- AI 档案、会话和消息都按 `(couple_id, user_id)` 隔离，每位成员与 AI 伴侣各有一段独立对话。
+- 注入 AI 的真实回忆同样按当前空间过滤，只包含本情侣空间内的记录。
 
 ## 编译与测试
 
@@ -248,37 +269,33 @@ npm test
 npm run build
 ```
 
-### Phase 1 验收记录（2026-11-25）
+### 验收记录（2026-12-07）
 
-- MySQL 8.0.44、Redis 8.10.3 本机启动及认证通过，Redis `PING` 返回 `PONG`。
-- Flyway V1、V2 执行成功，共 13 张业务表。
-- `./mvnw -q test package`：4 个后端测试通过，0 失败、0 错误，可执行 JAR 打包成功。
-- 真实 MySQL/Redis 集成测试覆盖注册登录、空间邀请加入、跨空间回忆和文件访问隔离、同空间共享、退出令牌失效。
-- 回忆编辑回归覆盖保留原关联、移除全部图片和标签、再次加入原图片和标签；成功删除后详情返回 404，列表不再包含该回忆。
-- 个人资料回归覆盖无空间上传头像、昵称修改、清空头像、跨用户读取与设置拒绝，以及头像和回忆图片用途隔离。
-- `npm test`：16 个前端测试通过；`npm run build`：类型检查和 Vite 构建成功。
-- 浏览器验证注册登录、空间创建与邀请、带图回忆创建、双成员共享、编辑移除与重新添加、详情查询、成功删除、头像上传与资料持久化。
-- 375px 窄视口下回忆页与个人资料弹窗无横向溢出，页面控制台无错误或警告。
-- 构建存在约 1 MB 主 JS chunk 提示，不影响当前运行，后续再做路由级代码分割。
+- Flyway V1-V4 执行成功，共 17 张业务表。
+- `mvn test`：26 个后端测试通过，0 失败、0 错误，覆盖 AI 档案与记忆、真实回忆注入、刷新令牌轮换与重放撤销、星图坐标持久化与越界拒绝、跨空间隔离与文件权限。
+- `npm test`：21 个前端测试通过；`npm run type-check` 与 `npm run build` 均成功。
+- 真实模型联调：AI 在被问起"第一次一起看海"时，准确引用了回忆中的地点与细节，而不是编造。
+- 前端包体积：主入口 chunk 从约 1.0 MB 降到 47 kB（gzip 19 kB），Element Plus 改为按需引入，路由与大型弹窗全部懒加载，Three.js 独立成块仅在场景路由加载。
+- 后端编译验证使用 JDK 21 + 系统 `mvn`；`mvnw` 在本机缺少 Wrapper jar 且无法写入本地 Maven 仓库，换机器时改用 `mvn` 即可。
 
 ## 数据库迁移
 
 - 迁移目录：`backend/src/main/resources/db/migration`
-- 当前版本：`V2__add_personal_avatars.sql`
-- 共 13 张表：`user`、`couple_space`、`couple_member`、`couple_invitation`、`memory_event`、`file_object`、`memory_media`、`memory_tag`、`capsule`、`ai_record`、`place_memory`、`place_media`、`annual_report`
+- 当前版本：`V4__add_memory_galaxy_positions.sql`
+- 共 17 张表：`user`、`couple_space`、`couple_member`、`couple_invitation`、`memory_event`、`file_object`、`memory_media`、`memory_tag`、`capsule`、`ai_record`、`ai_profile`、`ai_profile_revision`、`ai_conversation`、`ai_message`、`place_memory`、`place_media`、`annual_report`
 - 所有空间业务表包含 `couple_id`；个人头像文件是例外，`file_object.couple_id` 允许为 `NULL`，通过 `purpose` 和 `uploader_id` 限制所有权。
 - `DATETIME(6)` 统一为 UTC，`DATE` 表示不带时区的日历日期
 - 删除采用逻辑删除，关联恢复复用历史记录以避免唯一键冲突
 
 ## 当前边界与下一阶段
 
-Phase 1 不包含时间胶囊、AI 助手、地点地图、年度报告和未来模拟器。
+尚未实现：时间胶囊、地点地图（Love Map）、年度报告与未来模拟器。
 
-下一步 Phase 2 将实现时间胶囊：
+下一步实现时间胶囊：
 
 1. 信件创建、列表与详情
 2. 后端强制隐藏未到期正文，不能只依赖前端隐藏
 3. 到期开启、开启记录和空间隔离
 4. 未开启正文的跨空间与直接接口访问测试
 
-后续阶段再依次接入 AI、Love Map、Annual Report 和 Future Simulator。
+后续阶段再依次接入 Love Map、Annual Report 和 Future Simulator。
