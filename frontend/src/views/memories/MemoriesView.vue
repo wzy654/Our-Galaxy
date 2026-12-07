@@ -11,9 +11,10 @@ import UserProfileDialog from '@/components/UserProfileDialog.vue'
 import AiCompanionDialog from '@/components/AiCompanionDialog.vue'
 import { cancelWarp } from '@/utils/warpNavigation'
 import { fetchCurrentSpace } from '@/api/spaces'
-import { deleteMemory, fetchMemories, fetchMemory } from '@/api/memories'
+import { deleteMemory, fetchMemories, fetchMemory, updateMemoryPosition } from '@/api/memories'
 import { useAuthStore } from '@/stores/auth'
 import type { Memory } from '@/types/api'
+import type { MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -32,6 +33,7 @@ const editingMemory = ref<Memory | null>(null)
 const sceneRef = ref<InstanceType<typeof MemoryGalaxyScene>>()
 let requestId = 0
 let detailRequestId = 0
+const positionRequestIds = new Map<number, number>()
 
 const selectedMemory = computed(
   () => detailMemory.value || memories.value.find((memory) => memory.id === selectedId.value) || null,
@@ -99,6 +101,24 @@ async function handleSaved() {
   await load()
 }
 
+async function handleMove(memoryId: number, position: MemoryGalaxyPosition) {
+  const memory = memories.value.find((item) => item.id === memoryId)
+  if (!memory) return
+  const currentRequest = (positionRequestIds.get(memoryId) || 0) + 1
+  positionRequestIds.set(memoryId, currentRequest)
+  try {
+    const updated = await updateMemoryPosition(memoryId, position)
+    if (positionRequestIds.get(memoryId) !== currentRequest) return
+    if (detailMemory.value?.id === memoryId) detailMemory.value = updated
+    if (editingMemory.value?.id === memoryId) editingMemory.value = updated
+    ElMessage.success('星星位置已保存')
+  } catch (cause) {
+    if (positionRequestIds.get(memoryId) === currentRequest) {
+      ElMessage.error(cause instanceof Error ? cause.message : '星星位置保存失败')
+    }
+    throw cause
+  }
+}
 
 async function handleSpaceChanged() {
   await load()
@@ -149,9 +169,13 @@ onBeforeUnmount(() => {
       ref="sceneRef"
       :memories="memories"
       :selected-id="selectedId"
+      :on-move="handleMove"
       @select="selectMemory"
     />
 
+    <div v-if="hasSpace && memories.length && !loading && !error" class="galaxy-drag-hint">
+      拖动照片星星，调整它在星图中的位置
+    </div>
 
     <div v-if="loading" class="galaxy-state" role="status">
       <span class="state-orbit" />
@@ -396,6 +420,22 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 22px rgba(216, 187, 128, 0.3);
 }
 
+.galaxy-drag-hint {
+  position: absolute;
+  top: max(22px, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 2;
+  padding: 8px 14px;
+  border: 1px solid rgba(216, 187, 128, 0.1);
+  border-radius: 999px;
+  background: rgba(5, 8, 16, 0.34);
+  color: #788399;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  transform: translateX(-50%);
+  backdrop-filter: blur(10px);
+}
 
 .galaxy-controls {
   position: absolute;

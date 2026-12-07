@@ -29,5 +29,11 @@ public class MemoryEvent extends BaseEntity {
 
     private BigDecimal longitude;
 
+    private BigDecimal positionX;
+
+    private BigDecimal positionY;
+
+    private BigDecimal positionZ;
+
     private String starType;
 }

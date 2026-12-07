@@ -4,8 +4,15 @@ import type { Memory } from '@/types/api'
 
 type Disposable = { dispose: () => void }
 
+export interface MemoryGalaxyPosition {
+  x: number
+  y: number
+  z: number
+}
+
 interface MemoryGalaxyOptions {
   onSelect: (memoryId: number) => void
+  onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
   loadImage: (fileId: number) => Promise<Blob>
   onReady?: () => void
 }
@@ -15,12 +22,38 @@ interface PlanetVisual {
   group: THREE.Group
   disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>
   glow: THREE.Sprite
-  basePosition: THREE.Vector3
+  orbitCenter: THREE.Vector3
+  orbitOffset: THREE.Vector3
+  orbitAxis: THREE.Vector3
+  orbitSpeed: number
   phase: number
   speedX: number
   speedY: number
   orbitPhase: number
+  spinTime: number
+  customPosition: THREE.Vector3 | null
+  positionVersion: number
+  currentScale: number
   size: number
+}
+
+interface MeteorVisual {
+  group: THREE.Group
+  trail: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+  head: THREE.Sprite
+  velocity: THREE.Vector3
+  life: number
+  maxLife: number
+  active: boolean
+}
+
+interface PlanetDrag {
+  memoryId: number
+  pointerId: number
+  startPosition: THREE.Vector3
+  originalPosition: THREE.Vector3 | null
+  currentPosition: THREE.Vector3
+  moved: boolean
 }
 
 export interface MemoryGalaxyHandle {
@@ -43,7 +76,7 @@ const MEMORY_VERTEX_SHADER = `
   void main() {
     vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * viewPosition;
-    float pulse = 1.0 + sin(uTime * 1.8 + aPhase) * 0.08;
+    float pulse = 1.0 + sin(uTime * 1.8 + aPhase) * 0.12;
     float selected = 1.0 + aSelected * 0.75;
     gl_PointSize = clamp(aSize * uPixelRatio * pulse * selected * (58.0 / max(8.0, -viewPosition.z)), 4.0, 42.0 * uPixelRatio);
     vColor = aColor;
@@ -63,8 +96,47 @@ const MEMORY_FRAGMENT_SHADER = `
     float core = 1.0 - smoothstep(0.0, 0.13, radius);
     float flare = (1.0 - smoothstep(0.0, 0.055, abs(uv.x))) * (1.0 - smoothstep(0.0, 0.48, abs(uv.y)));
     flare += (1.0 - smoothstep(0.0, 0.055, abs(uv.y))) * (1.0 - smoothstep(0.0, 0.48, abs(uv.x)));
-    float alpha = (glow * glow * 0.72 + core * 0.28 + flare * 0.16) * vAlpha;
+    float alpha = (glow * glow * 0.76 + core * 0.3 + flare * 0.24) * vAlpha;
     gl_FragColor = vec4(vColor, alpha);
+    #include <colorspace_fragment>
+  }
+`
+
+const BACKGROUND_VERTEX_SHADER = `
+  uniform float uTime;
+  uniform float uPixelRatio;
+  attribute float aSize;
+  attribute float aPhase;
+  attribute vec3 aColor;
+  varying vec3 vColor;
+  varying float vTwinkle;
+
+  void main() {
+    vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * viewPosition;
+    float wave = 0.5 + 0.5 * sin(uTime * (0.45 + fract(aPhase) * 1.15) + aPhase * 6.2831);
+    float pulse = 0.7 + wave * 0.56;
+    gl_PointSize = clamp(aSize * uPixelRatio * pulse * (72.0 / max(12.0, -viewPosition.z)), 1.0, 18.0 * uPixelRatio);
+    vColor = aColor;
+    vTwinkle = 0.32 + wave * 0.68;
+  }
+`
+
+const BACKGROUND_FRAGMENT_SHADER = `
+  varying vec3 vColor;
+  varying float vTwinkle;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float radius = length(uv);
+    if (radius > 0.5) discard;
+    float glow = 1.0 - smoothstep(0.0, 0.5, radius);
+    float core = 1.0 - smoothstep(0.0, 0.1, radius);
+    float flare = (1.0 - smoothstep(0.0, 0.04, abs(uv.x))) * (1.0 - smoothstep(0.0, 0.48, abs(uv.y)));
+    flare += (1.0 - smoothstep(0.0, 0.04, abs(uv.y))) * (1.0 - smoothstep(0.0, 0.48, abs(uv.x)));
+    float alpha = (glow * glow * 0.9 + core * 0.55 + flare * 0.3) * vTwinkle;
+    if (alpha < 0.015) discard;
+    gl_FragColor = vec4(vColor * (1.0 + core * 0.9), alpha);
     #include <colorspace_fragment>
   }
 `
@@ -82,6 +154,15 @@ const CLUSTER_CENTERS = [
   new THREE.Vector3(-7, -6, 2),
   new THREE.Vector3(9, -5, -1),
 ]
+
+const GALAXY_BOUNDS = {
+  minX: -24,
+  maxX: 24,
+  minY: -16,
+  maxY: 16,
+  minZ: -20,
+  maxZ: 14,
+}
 
 function createRandom(seed: number) {
   let value = seed >>> 0
@@ -140,22 +221,95 @@ function createNebulaTexture(seed: number, colors: readonly string[]) {
   canvas.width = 256
   canvas.height = 256
   const context = canvas.getContext('2d')!
+  const layers = [5, 11, 23].map((size) => ({
+    size,
+    values: Float32Array.from({ length: (size + 1) ** 2 }, () => random()),
+  }))
+  const rgbColors = colors.map((color) => ({
+    r: Number.parseInt(color.slice(1, 3), 16),
+    g: Number.parseInt(color.slice(3, 5), 16),
+    b: Number.parseInt(color.slice(5, 7), 16),
+  }))
+
+  function sampleNoise(layer: (typeof layers)[number], x: number, y: number) {
+    const scaledX = Math.min(x * layer.size, layer.size - 0.000001)
+    const scaledY = Math.min(y * layer.size, layer.size - 0.000001)
+    const left = Math.floor(scaledX)
+    const top = Math.floor(scaledY)
+    const mixX = scaledX - left
+    const mixY = scaledY - top
+    const stride = layer.size + 1
+    const upperLeft = layer.values[top * stride + left]
+    const upperRight = layer.values[top * stride + left + 1]
+    const lowerLeft = layer.values[(top + 1) * stride + left]
+    const lowerRight = layer.values[(top + 1) * stride + left + 1]
+    const upper = upperLeft + (upperRight - upperLeft) * mixX
+    const lower = lowerLeft + (lowerRight - lowerLeft) * mixX
+    return upper + (lower - upper) * mixY
+  }
+
+  const image = context.createImageData(256, 256)
+  for (let y = 0; y < 256; y += 1) {
+    for (let x = 0; x < 256; x += 1) {
+      const u = x / 255
+      const v = y / 255
+      const coarse = sampleNoise(layers[0], u, v)
+      const medium = sampleNoise(layers[1], u, v)
+      const fine = sampleNoise(layers[2], u, v)
+      const noise = coarse * 0.52 + medium * 0.34 + fine * 0.14
+      const distance = Math.hypot((u - 0.5) * 2, (v - 0.5) * 2)
+      const edge = Math.max(0, 1 - distance) ** 1.35
+      const ribbon = 0.58 + Math.sin((u * 0.82 + v * 0.37) * 11 + seed) * 0.24 + Math.cos(v * 17 - seed) * 0.1
+      const density = Math.max(0, noise - 0.2) * 1.45 * edge * ribbon
+      const colorIndex = Math.floor((medium + fine * 0.3) * rgbColors.length) % rgbColors.length
+      const nextColor = rgbColors[(colorIndex + 1) % rgbColors.length]
+      const mix = Math.min(1, Math.max(0, (fine - 0.35) * 2.2))
+      const color = rgbColors[colorIndex]
+      const offset = (y * 256 + x) * 4
+      image.data[offset] = color.r + (nextColor.r - color.r) * mix
+      image.data[offset + 1] = color.g + (nextColor.g - color.g) * mix
+      image.data[offset + 2] = color.b + (nextColor.b - color.b) * mix
+      image.data[offset + 3] = Math.min(255, density * 245)
+    }
+  }
+  context.putImageData(image, 0, 0)
   context.globalCompositeOperation = 'lighter'
 
-  for (let index = 0; index < 26; index += 1) {
-    const angle = random() * Math.PI * 2
-    const distance = Math.sqrt(random()) * 74
-    const x = 128 + Math.cos(angle) * distance
-    const y = 128 + Math.sin(angle) * distance * 0.68
-    const radius = 28 + random() * 62
+  for (let index = 0; index < 14; index += 1) {
+    const x = 70 + random() * 116
+    const y = 70 + random() * 116
+    const radius = 24 + random() * 50
     const gradient = context.createRadialGradient(x, y, 0, x, y, radius)
-    gradient.addColorStop(0, `${colors[index % colors.length]}22`)
-    gradient.addColorStop(0.42, `${colors[index % colors.length]}12`)
+    gradient.addColorStop(0, `${colors[index % colors.length]}20`)
     gradient.addColorStop(1, `${colors[index % colors.length]}00`)
     context.fillStyle = gradient
     context.fillRect(x - radius, y - radius, radius * 2, radius * 2)
   }
 
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+function createMeteorTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 32
+  const context = canvas.getContext('2d')!
+  const gradient = context.createLinearGradient(0, 16, 256, 16)
+  gradient.addColorStop(0, 'rgba(79, 137, 216, 0)')
+  gradient.addColorStop(0.55, 'rgba(91, 164, 231, 0.03)')
+  gradient.addColorStop(0.8, 'rgba(124, 190, 244, 0.2)')
+  gradient.addColorStop(0.95, 'rgba(202, 230, 255, 0.82)')
+  gradient.addColorStop(1, 'rgba(255, 255, 255, 1)')
+  context.fillStyle = gradient
+  context.fillRect(0, 0, 256, 32)
+  const head = context.createRadialGradient(250, 16, 0, 250, 16, 15)
+  head.addColorStop(0, 'rgba(255,255,255,1)')
+  head.addColorStop(0.25, 'rgba(194,225,255,0.85)')
+  head.addColorStop(1, 'rgba(125,188,255,0)')
+  context.fillStyle = head
+  context.fillRect(230, 0, 26, 32)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   return texture
@@ -236,52 +390,95 @@ export function mountMemoryGalaxy(
   const textures = new Set<Disposable>()
   const glowTexture = createGlowTexture()
   const ringTexture = createRingTexture()
+  const meteorTexture = createMeteorTexture()
   const nebulaTextures = [
-    createNebulaTexture(0x41a7, ['#365a8c', '#50427e', '#2f6f78']),
-    createNebulaTexture(0x92d1, ['#6f5a32', '#7b493c', '#3d537a']),
-    createNebulaTexture(0x33c9, ['#2e7168', '#3b5688', '#667348']),
+    createNebulaTexture(0x41a7, ['#3d63a5', '#674799', '#287f91']),
+    createNebulaTexture(0x92d1, ['#9b673b', '#8e4d68', '#4c5f9c']),
+    createNebulaTexture(0x33c9, ['#278b7e', '#405fb0', '#7a8747']),
   ]
   textures.add(glowTexture)
   textures.add(ringTexture)
+  textures.add(meteorTexture)
   nebulaTextures.forEach((texture) => textures.add(texture))
 
   const compact = isCompactDevice()
   const random = createRandom(0x71c9a2)
   const backgroundGeometry = new THREE.BufferGeometry()
-  const backgroundCount = compact ? 520 : 980
+  const backgroundCount = compact ? 820 : 1580
   const backgroundPositions = new Float32Array(backgroundCount * 3)
   const backgroundColors = new Float32Array(backgroundCount * 3)
+  const backgroundSizes = new Float32Array(backgroundCount)
+  const backgroundPhases = new Float32Array(backgroundCount)
   for (let index = 0; index < backgroundCount; index += 1) {
     const offset = index * 3
-    backgroundPositions[offset] = (random() - 0.5) * 100
-    backgroundPositions[offset + 1] = (random() - 0.5) * 64
-    backgroundPositions[offset + 2] = -12 - random() * 76
-    const color = new THREE.Color(random() > 0.88 ? '#e6c58d' : random() > 0.55 ? '#88a8df' : '#c7d2e8')
+    backgroundPositions[offset] = (random() - 0.5) * 108
+    backgroundPositions[offset + 1] = (random() - 0.5) * 68
+    backgroundPositions[offset + 2] = -12 - random() * 82
+    const color = new THREE.Color(
+      random() > 0.91 ? '#f0c995' : random() > 0.76 ? '#8c7fd4' : random() > 0.5 ? '#7ab9d8' : '#c7d2e8',
+    )
     backgroundColors[offset] = color.r
     backgroundColors[offset + 1] = color.g
     backgroundColors[offset + 2] = color.b
+    backgroundSizes[index] = 1.1 + random() ** 4 * 4.6
+    backgroundPhases[index] = random()
   }
   backgroundGeometry.setAttribute('position', new THREE.BufferAttribute(backgroundPositions, 3))
-  backgroundGeometry.setAttribute('color', new THREE.BufferAttribute(backgroundColors, 3))
-  const backgroundMaterial = new THREE.PointsMaterial({
-    size: compact ? 0.2 : 0.16,
-    map: glowTexture,
-    vertexColors: true,
+  backgroundGeometry.setAttribute('aColor', new THREE.BufferAttribute(backgroundColors, 3))
+  backgroundGeometry.setAttribute('aSize', new THREE.BufferAttribute(backgroundSizes, 1))
+  backgroundGeometry.setAttribute('aPhase', new THREE.BufferAttribute(backgroundPhases, 1))
+  const backgroundMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: renderer.getPixelRatio() },
+    },
+    vertexShader: BACKGROUND_VERTEX_SHADER,
+    fragmentShader: BACKGROUND_FRAGMENT_SHADER,
     transparent: true,
-    opacity: 0.72,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    sizeAttenuation: true,
   })
   const backgroundStars = new THREE.Points(backgroundGeometry, backgroundMaterial)
+  backgroundStars.renderOrder = -20
   scene.add(backgroundStars)
 
+  const dustGeometry = new THREE.BufferGeometry()
+  const dustCount = compact ? 130 : 260
+  const dustPositions = new Float32Array(dustCount * 3)
+  for (let index = 0; index < dustCount; index += 1) {
+    const angle = random() * Math.PI * 2
+    const radius = 12 + random() * 38
+    dustPositions[index * 3] = Math.cos(angle) * radius
+    dustPositions[index * 3 + 1] = Math.sin(angle) * radius * 0.45
+    dustPositions[index * 3 + 2] = -20 - random() * 20
+  }
+  dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3))
+  const backgroundDust = new THREE.Points(
+    dustGeometry,
+    new THREE.PointsMaterial({
+      size: compact ? 0.46 : 0.62,
+      map: glowTexture,
+      color: '#6d79b2',
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  backgroundDust.renderOrder = -18
+  scene.add(backgroundDust)
+
   const nebulaSettings = [
-    { position: [-16, 8, -24] as const, scale: [46, 30, 1] as const, opacity: 0.2, texture: nebulaTextures[0] },
-    { position: [18, -5, -28] as const, scale: [42, 28, 1] as const, opacity: 0.16, texture: nebulaTextures[1] },
-    { position: [1, -17, -20] as const, scale: [38, 24, 1] as const, opacity: 0.12, texture: nebulaTextures[2] },
+    { position: [-18, 10, -32], scale: [56, 35, 1], opacity: 0.4, texture: nebulaTextures[0], rotation: -0.2, speed: 0.025 },
+    { position: [19, 3, -35], scale: [60, 37, 1], opacity: 0.34, texture: nebulaTextures[1], rotation: 0.32, speed: 0.02 },
+    { position: [-2, -19, -29], scale: [52, 31, 1], opacity: 0.3, texture: nebulaTextures[2], rotation: -0.42, speed: 0.03 },
+    { position: [20, 18, -43], scale: [50, 30, 1], opacity: 0.23, texture: nebulaTextures[0], rotation: 0.1, speed: 0.018 },
+    { position: [-25, -9, -40], scale: [54, 34, 1], opacity: 0.21, texture: nebulaTextures[1], rotation: 0.5, speed: 0.023 },
+    { position: [2, 15, -48], scale: [64, 27, 1], opacity: 0.18, texture: nebulaTextures[2], rotation: -0.16, speed: 0.017 },
+    { position: [-13, -1, -49], scale: [60, 34, 1], opacity: 0.17, texture: nebulaTextures[0], rotation: 0.24, speed: 0.021 },
   ]
-  for (const setting of nebulaSettings) {
+  const nebulaSprites = nebulaSettings.slice(0, compact ? 5 : 7).map((setting, index) => {
     const material = new THREE.SpriteMaterial({
       map: setting.texture,
       transparent: true,
@@ -289,12 +486,96 @@ export function mountMemoryGalaxy(
       depthWrite: false,
       depthTest: false,
       blending: THREE.AdditiveBlending,
+      rotation: setting.rotation,
     })
     const sprite = new THREE.Sprite(material)
     sprite.position.set(setting.position[0], setting.position[1], setting.position[2])
     sprite.scale.set(setting.scale[0], setting.scale[1], setting.scale[2])
+    sprite.renderOrder = -12 + index
     scene.add(sprite)
-  }
+    return { sprite, baseY: setting.position[1], rotation: setting.rotation, speed: setting.speed, phase: index * 1.73 }
+  })
+
+  const orbitGuideGroup = new THREE.Group()
+  const orbitColors = ['#6278a8', '#a58562', '#527f86', '#80658c']
+  CLUSTER_CENTERS.forEach((center, clusterIndex) => {
+    const ringCount = compact ? 1 : 2
+    for (let ringIndex = 0; ringIndex < ringCount; ringIndex += 1) {
+      const radiusX = 5.4 + clusterIndex * 0.35 + ringIndex * 2.3
+      const radiusY = 3.5 + ringIndex * 1.45
+      const points: THREE.Vector3[] = []
+      for (let step = 0; step < 96; step += 1) {
+        const angle = (step / 96) * Math.PI * 2
+        points.push(new THREE.Vector3(Math.cos(angle) * radiusX, Math.sin(angle) * radiusY, Math.sin(angle * 2) * 0.18))
+      }
+      const geometry = new THREE.BufferGeometry().setFromPoints(points)
+      const material = new THREE.LineBasicMaterial({
+        color: orbitColors[clusterIndex],
+        transparent: true,
+        opacity: compact ? 0.07 : 0.095 - ringIndex * 0.025,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+      const orbit = new THREE.LineLoop(geometry, material)
+      orbit.position.copy(center)
+      orbit.rotation.set(0.14 * (clusterIndex - 1.5), 0.08 * ringIndex, -0.08 + clusterIndex * 0.045)
+      orbit.renderOrder = -3
+      orbitGuideGroup.add(orbit)
+    }
+  })
+  const lanePoints = Array.from({ length: 160 }, (_, index) => {
+    const angle = (index / 160) * Math.PI * 2
+    return new THREE.Vector3(Math.cos(angle) * 24, Math.sin(angle) * 10.5, Math.sin(angle * 2) * 1.4)
+  })
+  const galaxyLane = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(lanePoints),
+    new THREE.LineBasicMaterial({
+      color: '#6d75a7',
+      transparent: true,
+      opacity: 0.045,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  galaxyLane.rotation.z = -0.13
+  orbitGuideGroup.add(galaxyLane)
+  scene.add(orbitGuideGroup)
+
+  const meteors: MeteorVisual[] = Array.from({ length: compact ? 3 : 6 }, () => {
+    const group = new THREE.Group()
+    const geometry = new THREE.PlaneGeometry(1, 1)
+    geometry.translate(-0.5, 0, 0)
+    const trail = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({
+        map: meteorTexture,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    )
+    const head = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: '#d8edff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    head.scale.set(0.75, 0.75, 1)
+    trail.renderOrder = 5
+    head.renderOrder = 6
+    group.add(trail, head)
+    group.visible = false
+    scene.add(group)
+    return { group, trail, head, velocity: new THREE.Vector3(), life: 0, maxLife: 1, active: false }
+  })
 
   const selectionMaterial = new THREE.SpriteMaterial({
     map: ringTexture,
@@ -313,49 +594,217 @@ export function mountMemoryGalaxy(
   let memories: Memory[] = []
   let memoryGroup = new THREE.Group()
   let memoryPoints: THREE.Points | null = null
+  let memoryLines: THREE.LineSegments | null = null
+  let linePairs: Array<[number, number]> = []
   let memoryMaterial: THREE.ShaderMaterial | null = null
   let selectedId: number | null = null
+  let hoveredId: number | null = null
+  let activeDrag: PlanetDrag | null = null
+  let pointerIsDown = false
   let disposed = false
   let loadGeneration = 0
   const planetVisuals: PlanetVisual[] = []
+  const planetByMemoryId = new Map<number, PlanetVisual>()
   const planetTextures = new Set<THREE.Texture>()
   let reducedMotion = false
   let animationFrame: number | null = null
   let lastFrameTime = 0
   let elapsed = 0
+  let nextMeteorAt = 1.6
   let ready = false
   let rotateTimer: number | null = null
   const raycaster = new THREE.Raycaster()
   raycaster.params.Points.threshold = 0.72
   const pointer = new THREE.Vector2()
   const pointerStart = new THREE.Vector2()
+  const dragPlane = new THREE.Plane()
+  const dragOffset = new THREE.Vector3()
+  const dragIntersection = new THREE.Vector3()
+  const cameraDirection = new THREE.Vector3()
+  const tempPosition = new THREE.Vector3()
+  const tempParentQuaternion = new THREE.Quaternion()
+  const tempDiscQuaternion = new THREE.Quaternion()
+  const tempMeteorDirection = new THREE.Vector3()
+  const identityQuaternion = new THREE.Quaternion()
   const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   reducedMotion = motionQuery.matches
   controls.autoRotate = !reducedMotion
   controls.enableDamping = !reducedMotion
   scene.add(memoryGroup)
 
-  function renderFrame() {
-    if (disposed || document.hidden) return
-    if (memoryMaterial) memoryMaterial.uniforms.uTime.value = elapsed
-    if (selectionSprite.visible && !reducedMotion) {
+  function resetMeteor(meteor: MeteorVisual) {
+    const fromLeft = Math.random() > 0.5
+    const length = (compact ? 3.4 : 5.5) + Math.random() * 2.5
+    meteor.group.position.set(
+      fromLeft ? -21 - Math.random() * 9 : 21 + Math.random() * 9,
+      9 + Math.random() * 10,
+      -7 - Math.random() * 13,
+    )
+    meteor.velocity
+      .set(fromLeft ? 1 : -1, -(0.46 + Math.random() * 0.38), -0.04 - Math.random() * 0.08)
+      .normalize()
+      .multiplyScalar(12 + Math.random() * 7)
+    meteor.maxLife = 1.65 + Math.random() * 1.1
+    meteor.life = meteor.maxLife
+    meteor.active = true
+    meteor.trail.scale.set(length, 0.12 + Math.random() * 0.1, 1)
+    meteor.trail.material.opacity = 0
+    meteor.head.material.opacity = 0
+    meteor.group.visible = true
+  }
+
+  function updateAtmosphere(delta: number) {
+    if (reducedMotion) {
+      for (const meteor of meteors) {
+        meteor.active = false
+        meteor.group.visible = false
+      }
+      return
+    }
+
+    backgroundMaterial.uniforms.uTime.value = elapsed
+    backgroundStars.rotation.y = Math.sin(elapsed * 0.018) * 0.018
+    backgroundStars.rotation.z = Math.sin(elapsed * 0.012) * 0.008
+    backgroundDust.rotation.z = elapsed * 0.0035
+    backgroundDust.position.x = Math.sin(elapsed * 0.05) * 0.7
+    orbitGuideGroup.rotation.z = Math.sin(elapsed * 0.035) * 0.014
+    orbitGuideGroup.rotation.y = Math.sin(elapsed * 0.022) * 0.02
+
+    for (const nebula of nebulaSprites) {
+      nebula.sprite.material.rotation = nebula.rotation + Math.sin(elapsed * nebula.speed + nebula.phase) * 0.075
+      nebula.sprite.position.y = nebula.baseY + Math.sin(elapsed * nebula.speed * 1.8 + nebula.phase) * 0.85
+      nebula.sprite.position.x += Math.sin(elapsed * 0.025 + nebula.phase) * delta * 0.018
+    }
+
+    if (elapsed >= nextMeteorAt) {
+      const spawnCount = !compact && Math.random() > 0.7 ? 2 : 1
+      for (let index = 0; index < spawnCount; index += 1) {
+        const meteor = meteors.find((item) => !item.active)
+        if (meteor) resetMeteor(meteor)
+      }
+      nextMeteorAt = elapsed + (compact ? 4.8 : 3) + Math.random() * (compact ? 2.4 : 2.6)
+    }
+
+    tempDiscQuaternion.copy(camera.quaternion).invert()
+    for (const meteor of meteors) {
+      if (!meteor.active) continue
+      meteor.life -= delta
+      if (meteor.life <= 0) {
+        meteor.active = false
+        meteor.group.visible = false
+        continue
+      }
+      meteor.group.position.addScaledVector(meteor.velocity, delta)
+      const remaining = meteor.life / meteor.maxLife
+      const opacity = Math.min(1, (1 - remaining) * 7) * Math.min(1, remaining * 3.2)
+      meteor.trail.material.opacity = opacity * 0.9
+      meteor.head.material.opacity = opacity
+      const headScale = 0.68 + Math.sin(elapsed * 22 + meteor.maxLife) * 0.08
+      meteor.head.scale.set(headScale, headScale, 1)
+      meteor.group.quaternion.copy(camera.quaternion)
+      tempMeteorDirection.copy(meteor.velocity).applyQuaternion(tempDiscQuaternion)
+      meteor.group.rotateZ(Math.atan2(tempMeteorDirection.y, tempMeteorDirection.x))
+    }
+  }
+
+  function updateMemoryPositions() {
+    if (!memoryPoints) return
+    const positionAttribute = memoryPoints.geometry.getAttribute('position') as THREE.BufferAttribute
+    memories.forEach((memory, index) => {
+      const planet = planetByMemoryId.get(memory.id)
+      if (!planet) return
+      positionAttribute.setXYZ(index, planet.group.position.x, planet.group.position.y, planet.group.position.z)
+    })
+    positionAttribute.needsUpdate = true
+  }
+
+  function updateConstellation() {
+    if (!memoryLines || !memoryPoints) return
+    const lineAttribute = memoryLines.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pointAttribute = memoryPoints.geometry.getAttribute('position') as THREE.BufferAttribute
+    linePairs.forEach(([fromIndex, toIndex], index) => {
+      const fromPlanet = planetByMemoryId.get(memories[fromIndex].id)
+      const toPlanet = planetByMemoryId.get(memories[toIndex].id)
+      if (fromPlanet) tempPosition.copy(fromPlanet.group.position)
+      else tempPosition.fromBufferAttribute(pointAttribute, fromIndex)
+      lineAttribute.setXYZ(index * 2, tempPosition.x, tempPosition.y, tempPosition.z)
+      if (toPlanet) tempPosition.copy(toPlanet.group.position)
+      else tempPosition.fromBufferAttribute(pointAttribute, toIndex)
+      lineAttribute.setXYZ(index * 2 + 1, tempPosition.x, tempPosition.y, tempPosition.z)
+    })
+    lineAttribute.needsUpdate = true
+  }
+
+  function updateSelection() {
+    const highlightId = hoveredId ?? selectedId
+    if (highlightId === null) {
+      selectionSprite.visible = false
+      return
+    }
+    const planet = planetByMemoryId.get(highlightId)
+    if (planet) {
+      selectionSprite.position.copy(planet.group.position)
+    } else if (memoryPoints) {
+      const index = memories.findIndex((memory) => memory.id === highlightId)
+      if (index >= 0) {
+        selectionSprite.position.fromBufferAttribute(memoryPoints.geometry.getAttribute('position') as THREE.BufferAttribute, index)
+      }
+    }
+    selectionSprite.visible = true
+    selectionSprite.material.opacity = hoveredId !== null ? 1 : 0.78
+    if (!reducedMotion) {
       const pulse = 2.6 + Math.sin(elapsed * 2.2) * 0.18
       selectionSprite.scale.set(pulse, pulse, 1)
     }
+  }
+
+  function renderFrame(delta = 0) {
+    if (disposed || document.hidden) return
+    const frameDelta = reducedMotion ? 0 : delta
+    updateAtmosphere(frameDelta)
+    if (memoryMaterial) memoryMaterial.uniforms.uTime.value = elapsed
     for (const planet of planetVisuals) {
-      if (!reducedMotion) {
-        planet.group.rotation.x = planet.phase + elapsed * planet.speedX
-        planet.group.rotation.y = planet.phase * 0.7 + elapsed * planet.speedY
-        planet.group.rotation.z = Math.sin(elapsed * 0.16 + planet.orbitPhase) * 0.28
-        planet.group.position.set(
-          planet.basePosition.x + Math.cos(elapsed * 0.32 + planet.orbitPhase) * 0.16,
-          planet.basePosition.y + Math.sin(elapsed * 0.44 + planet.orbitPhase) * 0.28,
-          planet.basePosition.z + Math.sin(elapsed * 0.26 + planet.orbitPhase) * 0.2,
-        )
+      const isHovered = planet.memoryId === hoveredId
+      const isDragging = activeDrag?.memoryId === planet.memoryId
+      if (!reducedMotion && !isHovered && !isDragging) {
+        planet.spinTime += frameDelta
+        planet.group.rotation.x = planet.phase + planet.spinTime * planet.speedX
+        planet.group.rotation.y = planet.phase * 0.7 + planet.spinTime * planet.speedY
+        planet.group.rotation.z = Math.sin(planet.spinTime * 0.16 + planet.orbitPhase) * 0.28
+        if (planet.customPosition) {
+          planet.group.position.copy(planet.customPosition)
+        } else {
+          planet.group.position
+            .copy(planet.orbitOffset)
+            .applyAxisAngle(planet.orbitAxis, planet.spinTime * planet.orbitSpeed)
+            .add(planet.orbitCenter)
+        }
       }
+      const hoverScale = planet.memoryId === hoveredId ? 1.52 : 1
       const selectedScale = planet.memoryId === selectedId ? 1.14 : 1
-      planet.group.scale.setScalar(selectedScale)
+      const targetScale = Math.max(hoverScale, selectedScale)
+      planet.currentScale = reducedMotion
+        ? targetScale
+        : THREE.MathUtils.damp(planet.currentScale, targetScale, 11, frameDelta)
+      planet.group.scale.setScalar(planet.currentScale)
+      const glowPulse = reducedMotion ? 1 : 1 + Math.sin(elapsed * 1.65 + planet.orbitPhase) * 0.055
+      const glowScale = planet.size * 3.2 * glowPulse * (isHovered ? 1.2 : 1)
+      planet.glow.scale.set(glowScale, glowScale, 1)
+      planet.glow.material.opacity = isHovered ? 0.66 : planet.memoryId === selectedId ? 0.4 : 0.24
+      if (isHovered) {
+        planet.group.getWorldQuaternion(tempParentQuaternion)
+        tempDiscQuaternion.copy(tempParentQuaternion).invert().multiply(camera.quaternion)
+      } else {
+        tempDiscQuaternion.copy(identityQuaternion)
+      }
+      planet.disc.quaternion.slerp(
+        tempDiscQuaternion,
+        reducedMotion ? 1 : 1 - Math.exp(-12 * frameDelta),
+      )
     }
+    updateMemoryPositions()
+    updateConstellation()
+    updateSelection()
     renderer.render(scene, camera)
     if (!ready) {
       ready = true
@@ -377,10 +826,11 @@ export function mountMemoryGalaxy(
       animationFrame = requestAnimationFrame(animate)
       return
     }
-    elapsed += Math.min(sinceLastFrame / 1000, 0.05)
+    const delta = Math.min(sinceLastFrame / 1000, 0.05)
+    elapsed += delta
     lastFrameTime = now - (sinceLastFrame % 33)
     controls.update()
-    renderFrame()
+    renderFrame(delta)
     animationFrame = requestAnimationFrame(animate)
   }
 
@@ -392,9 +842,9 @@ export function mountMemoryGalaxy(
 
   function scheduleRotation() {
     if (rotateTimer !== null) window.clearTimeout(rotateTimer)
-    if (!reducedMotion) {
+    if (!reducedMotion && hoveredId === null && !pointerIsDown) {
       rotateTimer = window.setTimeout(() => {
-        controls.autoRotate = true
+        if (hoveredId === null && !pointerIsDown) controls.autoRotate = true
       }, 6500)
     }
   }
@@ -407,6 +857,7 @@ export function mountMemoryGalaxy(
     camera.updateProjectionMatrix()
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, compact ? 1.25 : 1.5))
     renderer.setSize(width, height, false)
+    backgroundMaterial.uniforms.uPixelRatio.value = renderer.getPixelRatio()
     if (memoryMaterial) memoryMaterial.uniforms.uPixelRatio.value = renderer.getPixelRatio()
     renderFrame()
   }
@@ -415,12 +866,26 @@ export function mountMemoryGalaxy(
     memory: Memory,
     index: number,
     positions: Float32Array,
+    center: THREE.Vector3,
     generation: number,
   ) {
     const fileId = memory.media[0]?.fileId
     if (!fileId) return
 
-    const basePosition = new THREE.Vector3().fromArray(positions, index * 3)
+    const hasCustomPosition = typeof memory.positionX === 'number'
+      && typeof memory.positionY === 'number'
+      && typeof memory.positionZ === 'number'
+    const basePosition = hasCustomPosition
+      ? new THREE.Vector3(memory.positionX!, memory.positionY!, memory.positionZ!)
+      : new THREE.Vector3().fromArray(positions, index * 3)
+    const customPosition = hasCustomPosition ? basePosition.clone() : null
+    const orbitOffset = basePosition.clone().sub(center)
+    const orbitAxis = new THREE.Vector3(
+      (hashValue(memory.id + 51) - 0.5) * 0.38,
+      (hashValue(memory.id + 53) - 0.5) * 0.38,
+      1,
+    ).normalize()
+    const orbitSpeed = (0.028 + hashValue(memory.id + 57) * 0.032) * (hashValue(memory.id + 59) > 0.5 ? 1 : -1)
     const group = new THREE.Group()
     group.position.copy(basePosition)
     const phase = hashValue(memory.id + 31) * Math.PI * 2
@@ -437,6 +902,7 @@ export function mountMemoryGalaxy(
     })
     const disc = new THREE.Mesh(geometry, material)
     disc.renderOrder = 3
+    disc.userData.memoryId = memory.id
 
     const glowMaterial = new THREE.SpriteMaterial({
       map: glowTexture,
@@ -455,18 +921,27 @@ export function mountMemoryGalaxy(
     const size = 1.45 + Math.min(memory.media.length, 4) * 0.12 + hashValue(memory.id + 37) * 0.24
     disc.scale.setScalar(size)
     glow.scale.set(size * 3.2, size * 3.2, 1)
-    planetVisuals.push({
+    const planet: PlanetVisual = {
       memoryId: memory.id,
       group,
       disc,
       glow,
-      basePosition,
+      orbitCenter: center.clone(),
+      orbitOffset,
+      orbitAxis,
+      orbitSpeed,
       phase,
       speedX: 0.07 + hashValue(memory.id + 41) * 0.06,
       speedY: (hashValue(memory.id + 43) > 0.5 ? 1 : -1) * (0.1 + hashValue(memory.id + 47) * 0.08),
       orbitPhase: phase,
+      spinTime: 0,
+      customPosition,
+      positionVersion: 0,
+      currentScale: 1,
       size,
-    })
+    }
+    planetVisuals.push(planet)
+    planetByMemoryId.set(memory.id, planet)
 
     void (async () => {
       try {
@@ -483,7 +958,7 @@ export function mountMemoryGalaxy(
           disc.material.map = texture
           disc.material.opacity = 1
           disc.material.needsUpdate = true
-          glow.material.opacity = 0.34
+          glow.material.opacity = memory.id === hoveredId ? 0.48 : memory.id === selectedId ? 0.34 : 0.22
         } finally {
           if ('close' in source && typeof source.close === 'function') source.close()
         }
@@ -494,6 +969,16 @@ export function mountMemoryGalaxy(
   function rebuildMemories(nextMemories: Memory[]) {
     loadGeneration += 1
     planetVisuals.length = 0
+    planetByMemoryId.clear()
+    hoveredId = null
+    activeDrag = null
+    pointerIsDown = false
+    controls.enabled = true
+    linePairs = []
+    memoryLines = null
+    renderer.domElement.classList.remove('is-hovering', 'is-dragging')
+    controls.autoRotate = !reducedMotion
+    if (rotateTimer !== null) window.clearTimeout(rotateTimer)
     for (const texture of planetTextures) texture.dispose()
     planetTextures.clear()
     scene.remove(memoryGroup)
@@ -529,9 +1014,17 @@ export function mountMemoryGalaxy(
       const angle = assignment.index * 2.399963 + hashValue(memory.id + 3) * 0.5
       const radius = 1.1 + Math.sqrt(assignment.index + 1) * 1.65
       const offset = index * 3
-      positions[offset] = center.x + Math.cos(angle) * radius * 1.12
-      positions[offset + 1] = center.y + Math.sin(angle) * radius * 0.74
-      positions[offset + 2] = center.z + (hashValue(memory.id + 9) - 0.5) * 9
+      if (typeof memory.positionX === 'number'
+        && typeof memory.positionY === 'number'
+        && typeof memory.positionZ === 'number') {
+        positions[offset] = memory.positionX
+        positions[offset + 1] = memory.positionY
+        positions[offset + 2] = memory.positionZ
+      } else {
+        positions[offset] = center.x + Math.cos(angle) * radius * 1.12
+        positions[offset + 1] = center.y + Math.sin(angle) * radius * 0.74
+        positions[offset + 2] = center.z + (hashValue(memory.id + 9) - 0.5) * 9
+      }
       sizes[index] = 5.2 + Math.min(memory.media.length, 5) * 0.85 + hashValue(memory.id + 17) * 2.2
       phases[index] = hashValue(memory.id + 23) * Math.PI * 2
       const color = STAR_COLORS[memory.starType] || STAR_COLORS.CLASSIC
@@ -563,6 +1056,7 @@ export function mountMemoryGalaxy(
     })
     memoryPoints = new THREE.Points(geometry, memoryMaterial)
     memoryPoints.renderOrder = 2
+    memoryPoints.frustumCulled = false
     memoryGroup.add(memoryPoints)
 
     const linePositions: number[] = []
@@ -570,6 +1064,7 @@ export function mountMemoryGalaxy(
       const current = new THREE.Vector3().fromArray(positions, index * 3)
       const next = new THREE.Vector3().fromArray(positions, (index + 1) * 3)
       if (current.distanceTo(next) > 24) continue
+      linePairs.push([index, index + 1])
       linePositions.push(...current.toArray(), ...next.toArray())
     }
     if (linePositions.length) {
@@ -582,11 +1077,14 @@ export function mountMemoryGalaxy(
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
-      memoryGroup.add(new THREE.LineSegments(lineGeometry, lineMaterial))
+      memoryLines = new THREE.LineSegments(lineGeometry, lineMaterial)
+      memoryLines.frustumCulled = false
+      memoryGroup.add(memoryLines)
     }
 
     memories.forEach((memory, index) => {
-      createMemoryPlanet(memory, index, positions, loadGeneration)
+      const center = CLUSTER_CENTERS[assignments[index].cluster]
+      createMemoryPlanet(memory, index, positions, center, loadGeneration)
     })
 
     setSelected(selectedId)
@@ -624,30 +1122,190 @@ export function mountMemoryGalaxy(
     renderFrame()
   }
 
-  function pickMemory(event: PointerEvent) {
-    if (!memoryPoints || !memories.length) return
+  function updatePointer(event: PointerEvent) {
     const rect = renderer.domElement.getBoundingClientRect()
     pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
     )
     raycaster.setFromCamera(pointer, camera)
-    const intersection = raycaster.intersectObject(memoryPoints, false)[0]
-    if (intersection?.index !== undefined && memories[intersection.index]) {
-      options.onSelect(memories[intersection.index].id)
+  }
+
+  function pickPlanetId(event: PointerEvent) {
+    if (!memoryPoints || !memories.length) return null
+    updatePointer(event)
+    const intersection = raycaster.intersectObjects(planetVisuals.map((planet) => planet.disc), false)[0]
+    return intersection ? intersection.object.userData.memoryId as number : null
+  }
+
+  function updateHover(event: PointerEvent) {
+    if (pointerIsDown || !memoryPoints || !memories.length) return
+    const nextId = pickPlanetId(event)
+    if (nextId === hoveredId) return
+    hoveredId = nextId
+    renderer.domElement.classList.toggle('is-hovering', hoveredId !== null)
+    if (hoveredId !== null) {
+      if (rotateTimer !== null) window.clearTimeout(rotateTimer)
+      controls.autoRotate = false
+    } else {
+      scheduleRotation()
     }
+    renderFrame()
+  }
+
+  function pickMemoryId(event: PointerEvent) {
+    const planetId = pickPlanetId(event)
+    if (planetId !== null) return planetId
+    if (!memoryPoints) return null
+    updatePointer(event)
+    const pointIntersection = raycaster.intersectObject(memoryPoints, false)[0]
+    if (pointIntersection?.index !== undefined && memories[pointIntersection.index]) {
+      return memories[pointIntersection.index].id
+    }
+    return null
+  }
+
+  function pickMemory(event: PointerEvent) {
+    const memoryId = pickMemoryId(event)
+    if (memoryId !== null) options.onSelect(memoryId)
   }
 
   function handlePointerDown(event: PointerEvent) {
+    if (event.button !== 0 || pointerIsDown) return
     pointerStart.set(event.clientX, event.clientY)
+    pointerIsDown = true
+    hoveredId = null
     controls.autoRotate = false
+    renderer.domElement.classList.remove('is-hovering')
+
+    const memoryId = pickPlanetId(event)
+    if (memoryId === null) return
+    const planet = planetByMemoryId.get(memoryId)
+    if (!planet) return
+
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    const startPosition = planet.group.position.clone()
+    camera.getWorldDirection(cameraDirection)
+    dragPlane.setFromNormalAndCoplanarPoint(cameraDirection, startPosition)
+    updatePointer(event)
+    if (!raycaster.ray.intersectPlane(dragPlane, dragIntersection)) {
+      dragOffset.set(0, 0, 0)
+    } else {
+      dragOffset.copy(startPosition).sub(dragIntersection)
+    }
+    activeDrag = {
+      memoryId,
+      pointerId: event.pointerId,
+      startPosition,
+      originalPosition: planet.customPosition?.clone() || null,
+      currentPosition: startPosition.clone(),
+      moved: false,
+    }
+    hoveredId = memoryId
+    controls.enabled = false
     renderer.domElement.classList.add('is-dragging')
+    renderer.domElement.setPointerCapture(event.pointerId)
+    renderFrame()
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    if (activeDrag) {
+      if (activeDrag.pointerId !== event.pointerId) return
+      event.preventDefault()
+      updatePointer(event)
+      if (!raycaster.ray.intersectPlane(dragPlane, dragIntersection)) return
+      activeDrag.currentPosition.copy(dragIntersection).add(dragOffset)
+      activeDrag.currentPosition.x = THREE.MathUtils.clamp(activeDrag.currentPosition.x, GALAXY_BOUNDS.minX, GALAXY_BOUNDS.maxX)
+      activeDrag.currentPosition.y = THREE.MathUtils.clamp(activeDrag.currentPosition.y, GALAXY_BOUNDS.minY, GALAXY_BOUNDS.maxY)
+      activeDrag.currentPosition.z = THREE.MathUtils.clamp(activeDrag.currentPosition.z, GALAXY_BOUNDS.minZ, GALAXY_BOUNDS.maxZ)
+      if (activeDrag.currentPosition.distanceTo(activeDrag.startPosition) > 0.04) activeDrag.moved = true
+      const planet = planetByMemoryId.get(activeDrag.memoryId)
+      if (planet) planet.group.position.copy(activeDrag.currentPosition)
+      renderFrame()
+      return
+    }
+    if (pointerIsDown) return
+    updateHover(event)
+  }
+
+  async function finishPlanetDrag(event: PointerEvent, cancelled: boolean) {
+    const drag = activeDrag
+    if (!drag || drag.pointerId !== event.pointerId) return
+    activeDrag = null
+    pointerIsDown = false
+    controls.enabled = true
+    renderer.domElement.classList.remove('is-dragging')
+    if (renderer.domElement.hasPointerCapture(event.pointerId)) {
+      renderer.domElement.releasePointerCapture(event.pointerId)
+    }
+
+    const planet = planetByMemoryId.get(drag.memoryId)
+    if (planet && cancelled) {
+      planet.group.position.copy(drag.originalPosition || drag.startPosition)
+      hoveredId = null
+    }
+    if (planet && drag.moved && !cancelled) {
+      planet.customPosition = drag.currentPosition.clone()
+      planet.group.position.copy(planet.customPosition)
+      const version = ++planet.positionVersion
+      try {
+        await options.onMove(drag.memoryId, {
+          x: planet.customPosition.x,
+          y: planet.customPosition.y,
+          z: planet.customPosition.z,
+        })
+      } catch {
+        if (!disposed && planet.positionVersion === version) {
+          planet.customPosition = drag.originalPosition
+          planet.group.position.copy(drag.originalPosition || drag.startPosition)
+          renderFrame()
+        }
+      }
+    }
+
+    if (disposed) return
+    if (!cancelled) {
+      if (!drag.moved) options.onSelect(drag.memoryId)
+      updateHover(event)
+    }
+    scheduleRotation()
+    renderFrame()
   }
 
   function handlePointerUp(event: PointerEvent) {
-    renderer.domElement.classList.remove('is-dragging')
-    if (pointerStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) < 6) pickMemory(event)
+    if (activeDrag) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      void finishPlanetDrag(event, false)
+      return
+    }
+    if (!pointerIsDown) return
+    const wasClick = pointerStart.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) < 6
+    pointerIsDown = false
+    if (wasClick) pickMemory(event)
+    updateHover(event)
     scheduleRotation()
+  }
+
+  function handlePointerLeave() {
+    if (pointerIsDown) return
+    hoveredId = null
+    renderer.domElement.classList.remove('is-hovering')
+    scheduleRotation()
+    renderFrame()
+  }
+
+  function handlePointerCancel(event: PointerEvent) {
+    if (activeDrag) {
+      void finishPlanetDrag(event, true)
+      return
+    }
+    pointerIsDown = false
+    hoveredId = null
+    renderer.domElement.classList.remove('is-hovering', 'is-dragging')
+    scheduleRotation()
+    renderFrame()
   }
 
   function handleVisibilityChange() {
@@ -658,7 +1316,7 @@ export function mountMemoryGalaxy(
 
   function handleMotionChange(event: MediaQueryListEvent) {
     reducedMotion = event.matches
-    controls.autoRotate = !reducedMotion
+    controls.autoRotate = !reducedMotion && hoveredId === null && !pointerIsDown
     controls.enableDamping = !reducedMotion
     if (reducedMotion) stopAnimation()
     else startAnimation()
@@ -667,7 +1325,7 @@ export function mountMemoryGalaxy(
 
   function resetView() {
     controls.reset()
-    controls.autoRotate = !reducedMotion
+    controls.autoRotate = !reducedMotion && hoveredId === null && !pointerIsDown
     renderFrame()
   }
 
@@ -681,8 +1339,11 @@ export function mountMemoryGalaxy(
     window.removeEventListener('resize', resize)
     document.removeEventListener('visibilitychange', handleVisibilityChange)
     motionQuery.removeEventListener('change', handleMotionChange)
-    renderer.domElement.removeEventListener('pointerdown', handlePointerDown)
-    renderer.domElement.removeEventListener('pointerup', handlePointerUp)
+    renderer.domElement.removeEventListener('pointerdown', handlePointerDown, true)
+    renderer.domElement.removeEventListener('pointerup', handlePointerUp, true)
+    renderer.domElement.removeEventListener('pointermove', handlePointerMove, true)
+    renderer.domElement.removeEventListener('pointerleave', handlePointerLeave)
+    renderer.domElement.removeEventListener('pointercancel', handlePointerCancel, true)
     disposeObject(scene)
     for (const texture of planetTextures) texture.dispose()
     planetTextures.clear()
@@ -699,8 +1360,11 @@ export function mountMemoryGalaxy(
   resizeObserver.observe(host)
   window.addEventListener('resize', resize, { passive: true })
   document.addEventListener('visibilitychange', handleVisibilityChange)
-  renderer.domElement.addEventListener('pointerdown', handlePointerDown)
-  renderer.domElement.addEventListener('pointerup', handlePointerUp)
+  renderer.domElement.addEventListener('pointerdown', handlePointerDown, true)
+  renderer.domElement.addEventListener('pointerup', handlePointerUp, true)
+  renderer.domElement.addEventListener('pointermove', handlePointerMove, true)
+  renderer.domElement.addEventListener('pointerleave', handlePointerLeave)
+  renderer.domElement.addEventListener('pointercancel', handlePointerCancel, true)
   motionQuery.addEventListener('change', handleMotionChange)
   controls.addEventListener('start', () => {
     controls.autoRotate = false

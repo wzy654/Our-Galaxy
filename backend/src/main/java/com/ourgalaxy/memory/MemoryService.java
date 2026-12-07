@@ -7,6 +7,7 @@ import com.ourgalaxy.file.FileMapper;
 import com.ourgalaxy.file.FileService;
 import com.ourgalaxy.file.dto.FileVO;
 import com.ourgalaxy.memory.dto.MemoryMediaVO;
+import com.ourgalaxy.memory.dto.MemoryPositionRequest;
 import com.ourgalaxy.memory.dto.MemoryRequest;
 import com.ourgalaxy.memory.dto.MemoryVO;
 import com.ourgalaxy.space.SpaceService;
@@ -99,6 +100,19 @@ public class MemoryService {
     }
 
     @Transactional
+    public MemoryVO updatePosition(Long userId, Long memoryId, MemoryPositionRequest request) {
+        Long coupleId = spaceService.currentCoupleId(userId);
+        spaceService.requireMember(userId, coupleId);
+        MemoryEvent memory = findMemory(coupleId, memoryId);
+        memory.setPositionX(request.positionX());
+        memory.setPositionY(request.positionY());
+        memory.setPositionZ(request.positionZ());
+        memory.setUpdateTime(LocalDateTime.now(ZoneOffset.UTC));
+        memoryMapper.updateById(memory);
+        return get(userId, memoryId);
+    }
+
+    @Transactional
     public void delete(Long userId, Long memoryId) {
         Long coupleId = spaceService.currentCoupleId(userId);
         spaceService.requireMember(userId, coupleId);
@@ -134,6 +148,13 @@ public class MemoryService {
         }
         memory.setLatitude(request.latitude());
         memory.setLongitude(request.longitude());
+        if ((request.positionX() == null) != (request.positionY() == null)
+                || (request.positionX() == null) != (request.positionZ() == null)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "星图位置坐标必须同时填写");
+        }
+        memory.setPositionX(request.positionX());
+        memory.setPositionY(request.positionY());
+        memory.setPositionZ(request.positionZ());
         memory.setStarType(request.starType() == null || request.starType().isBlank()
                 ? "CLASSIC" : request.starType().trim());
     }
@@ -313,6 +334,9 @@ public class MemoryService {
                 memory.getLocationName(),
                 memory.getLatitude(),
                 memory.getLongitude(),
+                memory.getPositionX(),
+                memory.getPositionY(),
+                memory.getPositionZ(),
                 memory.getStarType(),
                 memory.getCreatorId(),
                 creator == null ? "未知成员" : creator.getNickname(),

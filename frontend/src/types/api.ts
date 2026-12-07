@@ -55,8 +55,6 @@ export interface Invitation {
   code: string
   status: string
   expiresAt: string
-  refreshToken: string
-  refreshExpiresAt: string
 }
 
 export interface FileInfo {
@@ -82,8 +80,9 @@ export interface Memory {
   content: string | null
   eventDate: string
   locationName: string | null
-  latitude: number | null
-  longitude: number | null
+  positionX?: number | null
+  positionY?: number | null
+  positionZ?: number | null
   starType: string
   creatorId: number
   creatorName: string
@@ -98,8 +97,9 @@ export interface MemoryInput {
   content: string
   eventDate: string
   locationName: string
-  latitude: number | null
-  longitude: number | null
+  positionX?: number | null
+  positionY?: number | null
+  positionZ?: number | null
   starType: string
   tags: string[]
   mediaFileIds: number[]

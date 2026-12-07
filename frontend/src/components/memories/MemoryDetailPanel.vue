@@ -75,17 +75,6 @@ const starLabels: Record<string, string> = {
         <span v-for="tag in memory.tags" :key="tag"># {{ tag }}</span>
       </div>
 
-      <dl v-if="memory.latitude !== null && memory.longitude !== null" class="detail-coordinates">
-        <div>
-          <dt>纬度</dt>
-          <dd>{{ memory.latitude }}</dd>
-        </div>
-        <div>
-          <dt>经度</dt>
-          <dd>{{ memory.longitude }}</dd>
-        </div>
-      </dl>
-
       <footer class="detail-footer">
         <p>{{ memory.creatorName }} 记录于 {{ memory.createdAt.slice(0, 10) }}</p>
         <div>
@@ -231,24 +220,6 @@ const starLabels: Record<string, string> = {
   background: rgba(216, 187, 128, 0.05);
   color: #ad9c7e;
   font-size: 10px;
-}
-
-.detail-coordinates {
-  display: flex;
-  margin: 20px 0 0;
-  gap: 28px;
-}
-
-.detail-coordinates dt {
-  color: #626d85;
-  font-size: 9px;
-}
-
-.detail-coordinates dd {
-  margin: 5px 0 0;
-  color: #9aa4b9;
-  font-family: Georgia, serif;
-  font-size: 12px;
 }
 
 .detail-footer {

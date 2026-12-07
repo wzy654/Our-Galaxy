@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -227,6 +228,48 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void shouldPersistGalaxyPositionAndRejectInvalidPosition() throws Exception {
+        String owner = registerAndLogin("position-owner");
+        createSpace(owner, "位置测试宇宙");
+        long memoryId = createMemory(owner, "可拖动的回忆", null);
+
+        mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "positionX", 12.3456,
+                                "positionY", -3.25,
+                                "positionZ", 1.5
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.positionX").value(12.3456))
+                .andExpect(jsonPath("$.data.positionY").value(-3.25))
+                .andExpect(jsonPath("$.data.positionZ").value(1.5));
+
+        mockMvc.perform(get("/api/memories/{id}", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.positionX").value(12.3456))
+                .andExpect(jsonPath("$.data.positionY").value(-3.25))
+                .andExpect(jsonPath("$.data.positionZ").value(1.5));
+
+        mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of("positionX", 12.3456))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "positionX", 25,
+                                "positionY", -3.25,
+                                "positionZ", 1.5
+                        ))))
+                .andExpect(status().isBadRequest());
+    }
 
     @Test
     void shouldManageOwnerOnlyAvatarAndProfileWithoutRequiringSpace() throws Exception {

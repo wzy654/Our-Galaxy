@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { mountMemoryGalaxy, type MemoryGalaxyHandle } from '@/utils/memoryGalaxyScene'
+import { mountMemoryGalaxy, type MemoryGalaxyHandle, type MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 import { fetchFileBlob } from '@/api/files'
 import type { Memory } from '@/types/api'
 
 const props = defineProps<{
   memories: Memory[]
   selectedId: number | null
+  onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
 }>()
 
 const emit = defineEmits<{
@@ -24,6 +25,7 @@ onMounted(() => {
   try {
     handle = mountMemoryGalaxy(canvasHost.value, props.memories, {
       onSelect: (memoryId) => emit('select', memoryId),
+      onMove: (memoryId, position) => props.onMove(memoryId, position),
       loadImage: fetchFileBlob,
       onReady: () => {
         ready.value = true
@@ -82,6 +84,10 @@ defineExpose({
   height: 100%;
   cursor: grab;
   touch-action: none;
+}
+
+.memory-scene-canvas :deep(canvas.is-hovering) {
+  cursor: pointer;
 }
 
 .memory-scene-canvas :deep(canvas.is-dragging) {

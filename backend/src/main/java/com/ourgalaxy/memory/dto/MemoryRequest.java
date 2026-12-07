@@ -19,6 +19,9 @@ public record MemoryRequest(
         @Size(max = 255) String locationName,
         @DecimalMin("-90") @DecimalMax("90") BigDecimal latitude,
         @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude,
+        @DecimalMin("-24") @DecimalMax("24") BigDecimal positionX,
+        @DecimalMin("-16") @DecimalMax("16") BigDecimal positionY,
+        @DecimalMin("-20") @DecimalMax("14") BigDecimal positionZ,
         @Pattern(regexp = "CLASSIC|GOLDEN|ROSE|BLUE") String starType,
         @Size(max = 10) List<@NotBlank @Size(max = 50) String> tags,
         @Size(max = 9) List<@Positive Long> mediaFileIds

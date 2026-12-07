@@ -2,6 +2,7 @@ package com.ourgalaxy.memory;
 
 import com.ourgalaxy.common.result.ApiResponse;
 import com.ourgalaxy.common.security.JwtPrincipal;
+import com.ourgalaxy.memory.dto.MemoryPositionRequest;
 import com.ourgalaxy.memory.dto.MemoryRequest;
 import com.ourgalaxy.memory.dto.MemoryVO;
 import jakarta.validation.Valid;
@@ -9,6 +10,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -55,6 +57,15 @@ public class MemoryController {
             @Valid @RequestBody MemoryRequest request
     ) {
         return ApiResponse.success(memoryService.update(principal.userId(), id, request));
+    }
+
+    @PatchMapping("/{id}/position")
+    public ApiResponse<MemoryVO> updatePosition(
+            @AuthenticationPrincipal JwtPrincipal principal,
+            @PathVariable Long id,
+            @Valid @RequestBody MemoryPositionRequest request
+    ) {
+        return ApiResponse.success(memoryService.updatePosition(principal.userId(), id, request));
     }
 
     @DeleteMapping("/{id}")

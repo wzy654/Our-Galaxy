@@ -1,4 +1,4 @@
-import { deleteRequest, get, post, put } from './http'
+import { deleteRequest, get, patch, post, put } from './http'
 import type { Memory, MemoryInput } from '@/types/api'
 
 export function fetchMemories(): Promise<Memory[]> {
@@ -15,6 +15,17 @@ export function createMemory(input: MemoryInput): Promise<Memory> {
 
 export function updateMemory(id: number, input: MemoryInput): Promise<Memory> {
   return put<Memory>(`/memories/${id}`, input)
+}
+
+export function updateMemoryPosition(
+  id: number,
+  position: { x: number; y: number; z: number },
+): Promise<Memory> {
+  return patch<Memory>(`/memories/${id}/position`, {
+    positionX: position.x,
+    positionY: position.y,
+    positionZ: position.z,
+  })
 }
 
 export function deleteMemory(id: number): Promise<void> {
