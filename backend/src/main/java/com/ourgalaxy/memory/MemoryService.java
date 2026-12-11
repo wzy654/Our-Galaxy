@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -103,12 +104,17 @@ public class MemoryService {
     public MemoryVO updatePosition(Long userId, Long memoryId, MemoryPositionRequest request) {
         Long coupleId = spaceService.currentCoupleId(userId);
         spaceService.requireMember(userId, coupleId);
-        MemoryEvent memory = findMemory(coupleId, memoryId);
-        memory.setPositionX(request.positionX());
-        memory.setPositionY(request.positionY());
-        memory.setPositionZ(request.positionZ());
-        memory.setUpdateTime(LocalDateTime.now(ZoneOffset.UTC));
-        memoryMapper.updateById(memory);
+        // 只更新坐标三列，避免读-改-写把其它字段的并发修改覆盖掉。
+        int updated = memoryMapper.update(null, Wrappers.<MemoryEvent>lambdaUpdate()
+                .eq(MemoryEvent::getId, memoryId)
+                .eq(MemoryEvent::getCoupleId, coupleId)
+                .set(MemoryEvent::getPositionX, request.positionX())
+                .set(MemoryEvent::getPositionY, request.positionY())
+                .set(MemoryEvent::getPositionZ, request.positionZ())
+                .set(MemoryEvent::getUpdateTime, LocalDateTime.now(ZoneOffset.UTC)));
+        if (updated == 0) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "回忆不存在或无权访问");
+        }
         return get(userId, memoryId);
     }
 
@@ -161,7 +167,8 @@ public class MemoryService {
 
     private void reconcileAssociations(MemoryEvent memory, MemoryRequest request) {
         List<Long> requestedFileIds = request.mediaFileIds() == null ? List.of() : request.mediaFileIds();
-        if (requestedFileIds.contains(null)) {
+        // 注意：不可变 List.of() 的 contains(null) 会抛 NPE，必须用流判断空元素。
+        if (requestedFileIds.stream().anyMatch(Objects::isNull)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "图片 ID 不能为空");
         }
         List<Long> fileIds = requestedFileIds.stream().distinct().toList();

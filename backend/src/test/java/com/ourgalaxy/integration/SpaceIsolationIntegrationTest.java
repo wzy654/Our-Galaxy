@@ -234,6 +234,22 @@ class SpaceIsolationIntegrationTest {
         createSpace(owner, "位置测试宇宙");
         long memoryId = createMemory(owner, "可拖动的回忆", null);
 
+        // 先改标题，再用坐标接口保存位置，验证坐标保存不会回写其它字段。
+        mockMvc.perform(put("/api/memories/{id}", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "title", "改名后的回忆",
+                                "content", "内容保持不变",
+                                "eventDate", "2026-05-20",
+                                "locationName", "东海岸",
+                                "starType", "CLASSIC",
+                                "tags", List.of("旅行"),
+                                "mediaFileIds", List.of()
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("改名后的回忆"));
+
         mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -252,7 +268,11 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.positionX").value(12.3456))
                 .andExpect(jsonPath("$.data.positionY").value(-3.25))
-                .andExpect(jsonPath("$.data.positionZ").value(1.5));
+                .andExpect(jsonPath("$.data.positionZ").value(1.5))
+                // 坐标保存只写坐标三列，标题等字段保持不变。
+                .andExpect(jsonPath("$.data.title").value("改名后的回忆"))
+                .andExpect(jsonPath("$.data.content").value("内容保持不变"))
+                .andExpect(jsonPath("$.data.locationName").value("东海岸"));
 
         mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(owner))
