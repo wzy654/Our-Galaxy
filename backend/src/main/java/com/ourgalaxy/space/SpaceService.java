@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ public class SpaceService {
     private static final String OWNER = "OWNER";
     private static final String PARTNER = "PARTNER";
     private static final String PENDING = "PENDING";
+    private static final String EXPIRED = "EXPIRED";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -135,6 +137,10 @@ public class SpaceService {
         }
 
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        // 先把已过期但仍是 PENDING 的邀请码置为 EXPIRED，避免过期记录长期堆积、
+        // 也让状态字段与实际语义保持一致。
+        invitationMapper.expirePendingInvitations(space.getId(), now);
+
         List<CoupleInvitation> pending = invitationMapper.selectList(Wrappers.<CoupleInvitation>lambdaQuery()
                 .eq(CoupleInvitation::getCoupleId, space.getId())
                 .eq(CoupleInvitation::getStatus, PENDING)
@@ -151,7 +157,27 @@ public class SpaceService {
         invitation.setStatus(PENDING);
         invitation.setExpiresAt(now.plusHours(invitationExpireHours));
         invitationMapper.insert(invitation);
-        return toInvitationVO(invitation);
+        // 回读一次再返回：DATETIME(6) 对纳秒的舍入规则与内存值不同，
+        // 直接返回内存对象会让同一邀请码两次查询得到不同的 expiresAt。
+        return toInvitationVO(invitationMapper.selectById(invitation.getId()));
+    }
+
+    /**
+     * 作废当前空间的邀请码。邀请码泄露后可以立即失效，防止被他人占用。
+     */
+    @Transactional
+    public void revokeInvitation(Long userId) {
+        CoupleMember currentMembership = findMembership(userId);
+        CoupleMember membership = requireMember(userId, currentMembership == null
+                ? null : currentMembership.getCoupleId());
+        if (!OWNER.equals(membership.getRole())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "只有空间所有者可以作废邀请码");
+        }
+
+        int revoked = invitationMapper.revokePendingInvitations(membership.getCoupleId());
+        if (revoked == 0) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "没有可作废的邀请码");
+        }
     }
 
     @Transactional
@@ -166,6 +192,12 @@ public class SpaceService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (invitation == null || !PENDING.equals(invitation.getStatus())
                 || !invitation.getExpiresAt().isAfter(now)) {
+            // 邀请码确实存在但已过期时，把状态同步为 EXPIRED 再报错。
+            if (invitation != null && PENDING.equals(invitation.getStatus())
+                    && !invitation.getExpiresAt().isAfter(now)) {
+                invitation.setStatus(EXPIRED);
+                invitationMapper.updateById(invitation);
+            }
             throw new BusinessException(HttpStatus.BAD_REQUEST, "邀请码无效或已过期");
         }
 
@@ -255,7 +287,19 @@ public class SpaceService {
     }
 
     private InvitationVO toInvitationVO(CoupleInvitation invitation) {
-        return new InvitationVO(invitation.getCode(), invitation.getStatus(), invitation.getExpiresAt());
+        // 数据库列是 DATETIME(6)，只保留微秒且按四舍五入处理。
+        // 内存对象可能带纳秒，这里对齐到同样的精度与舍入方式。
+        LocalDateTime expiresAt = invitation.getExpiresAt() == null
+                ? null
+                : invitation.getExpiresAt().truncatedTo(ChronoUnit.MICROS)
+                        .plusNanos(remainderRoundingNanos(invitation.getExpiresAt()));
+        return new InvitationVO(invitation.getCode(), invitation.getStatus(), expiresAt);
+    }
+
+    /** DATETIME(6) 对超出微秒的部分按四舍五入处理，这里对齐同样的规则。 */
+    private static long remainderRoundingNanos(LocalDateTime value) {
+        int subMicros = value.getNano() % 1_000;
+        return subMicros >= 500 ? 1_000 : 0;
     }
 
     private String generateCode() {

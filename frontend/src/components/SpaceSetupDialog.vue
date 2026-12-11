@@ -5,6 +5,7 @@ import {
   createSpace,
   fetchCurrentSpace,
   joinSpace,
+  revokeInvitation,
   updateSpace,
 } from '@/api/spaces'
 import type { CoupleSpace, Invitation } from '@/types/api'
@@ -151,6 +152,17 @@ async function generateInvitation() {
   }
 }
 
+async function revokeCurrentInvitation() {
+  try {
+    await revokeInvitation()
+    invitation.value = null
+    ElMessage.success('邀请码已作废')
+    emit('changed')
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '作废失败')
+  }
+}
+
 async function copyInvitation() {
   if (!invitation.value) return
   try {
@@ -225,11 +237,12 @@ async function copyInvitation() {
 
           <div v-if="space.role === 'OWNER' && space.memberCount < 2" class="invitation-block">
             <button type="button" class="text-action" @click="generateInvitation">
-              {{ invitation ? '重新生成邀请码' : '邀请另一半' }} <span>↗</span>
+              {{ invitation ? '查看邀请码' : '邀请另一半' }} <span>↗</span>
             </button>
             <div v-if="invitation" class="invitation-code">
               <code>{{ invitation.code }}</code>
               <button type="button" @click="copyInvitation">复制</button>
+              <button type="button" class="is-danger" @click="revokeCurrentInvitation">作废</button>
               <small>有效期至 {{ new Date(invitation.expiresAt).toLocaleString() }}</small>
             </div>
           </div>
@@ -487,6 +500,16 @@ async function copyInvitation() {
   cursor: pointer;
   font: inherit;
   font-size: 10px;
+}
+
+.invitation-code button.is-danger {
+  border-color: rgba(201, 148, 148, 0.24);
+  color: #c99494;
+}
+
+.invitation-code button.is-danger:hover {
+  border-color: rgba(201, 148, 148, 0.5);
+  background: rgba(201, 148, 148, 0.08);
 }
 
 .invitation-code small {

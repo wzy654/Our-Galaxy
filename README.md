@@ -214,7 +214,7 @@ docker compose logs -f backend
 - `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/refresh`
 - `GET /api/auth/me`、`POST /api/auth/logout`
 - `GET /api/spaces/current`、`POST /api/spaces`、`PUT /api/spaces/{id}`（修改名称、纪念日与简介，纪念日传 null 表示清除）
-- `POST /api/spaces/invitations`、`POST /api/spaces/join`
+- `POST /api/spaces/invitations`、`DELETE /api/spaces/invitations`（作废邀请码）、`POST /api/spaces/join`
 - `GET/POST /api/memories`
 - `GET/PUT/DELETE /api/memories/{id}`
 - `PATCH /api/memories/{id}/position`
@@ -246,6 +246,9 @@ docker compose logs -f backend
 - 前端不能指定或切换其他情侣空间；`couple_id` 由后端从 JWT 用户和成员关系推导。
 - 所有详情、修改、删除和文件查询都带当前空间条件。
 - 创建空间和加入空间使用用户行锁、空间行锁与邀请行锁，限制每个用户一个空间、每个空间最多两名成员。
+- 邀请码为 12 位随机字符（保留易误字母已移除），同一空间同时只保留一个有效邀请码，重复请求幂等返回同一个码；邀请码可作废，作废后旧码立即失效且可重新生成。
+- 邀请码过期后会把状态置为 `EXPIRED`，作废则置为 `REVOKED`，避免过期记录长期堆积。
+- 仅空间所有者可以生成与作废邀请码，伴侣成员尝试会返回 403。
 - 登录使用 Redis 限流；退出后将 token ID 写入 Redis 拒绝列表，原 token 立即失效。
 - 刷新令牌一次只能用一次，刷新时轮换发放新令牌；旧令牌被重放时整个令牌家族立即撤销。
 - 回忆文件访问必须验证当前空间成员关系；头像文件使用 `purpose=AVATAR` 和 `couple_id=NULL`，仅上传者本人可读取和设置。

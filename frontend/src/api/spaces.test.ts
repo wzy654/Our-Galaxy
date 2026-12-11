@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http } from './http'
-import { createSpace, updateSpace } from './spaces'
+import { createSpace, revokeInvitation, updateSpace } from './spaces'
 
 const originalAdapter = http.defaults.adapter
 
@@ -71,6 +71,26 @@ describe('space settings api', () => {
     await updateSpace(7, { name: '宇宙', anniversaryDate: null, description: '' })
 
     expect(requests[0].body).toMatchObject({ anniversaryDate: null })
+  })
+
+  it('sends a DELETE request to the invitations endpoint when revoking', async () => {
+    const requests: Array<{ method?: string; url?: string }> = []
+    http.defaults.adapter = async (config) => {
+      requests.push({ method: config.method, url: config.url })
+      return {
+        data: { code: 0, data: null },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      }
+    }
+
+    await revokeInvitation()
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].method).toBe('delete')
+    expect(requests[0].url).toBe('/spaces/invitations')
   })
 
   it('posts to the collection endpoint when creating a space', async () => {

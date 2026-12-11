@@ -9,6 +9,7 @@ import com.ourgalaxy.space.dto.SpaceVO;
 import com.ourgalaxy.space.dto.UpdateSpaceRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -52,6 +53,12 @@ public class SpaceController {
     @PostMapping("/invitations")
     public ApiResponse<InvitationVO> invite(@AuthenticationPrincipal JwtPrincipal principal) {
         return ApiResponse.success(spaceService.createInvitation(principal.userId()));
+    }
+
+    @DeleteMapping("/invitations")
+    public ApiResponse<Void> revokeInvitation(@AuthenticationPrincipal JwtPrincipal principal) {
+        spaceService.revokeInvitation(principal.userId());
+        return ApiResponse.success();
     }
 
     @PostMapping("/join")

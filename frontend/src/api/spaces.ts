@@ -1,4 +1,4 @@
-import { get, post, put } from './http'
+import { deleteRequest, get, post, put } from './http'
 import type { CoupleSpace, Invitation } from '@/types/api'
 
 export function fetchCurrentSpace(): Promise<CoupleSpace | null> {
@@ -26,6 +26,10 @@ export function updateSpace(
 
 export function createInvitation(): Promise<Invitation> {
   return post<Invitation>('/spaces/invitations')
+}
+
+export async function revokeInvitation(): Promise<void> {
+  await deleteRequest<unknown>('/spaces/invitations')
 }
 
 export function joinSpace(code: string): Promise<CoupleSpace> {

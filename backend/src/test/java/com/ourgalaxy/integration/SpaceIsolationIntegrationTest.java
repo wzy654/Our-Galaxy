@@ -525,6 +525,68 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void shouldRevokePendingInvitationBeforePartnerJoins() throws Exception {
+        String owner = registerAndLogin("revoke2-owner");
+        String partner = registerAndLogin("revoke2-partner");
+
+        createSpace(owner, "可撤销的空间 2");
+        String code = createInvitation(owner);
+
+        // 所有者作废邀请码
+        mockMvc.perform(delete("/api/spaces/invitations")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk());
+
+        // 作废后无法加入
+        mockMvc.perform(post("/api/spaces/join")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(partner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of("code", code))))
+                .andExpect(status().isBadRequest());
+
+        // 没有可作废的邀请码时返回 404
+        mockMvc.perform(delete("/api/spaces/invitations")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isNotFound());
+
+        // 作废后可以重新生成一个新码
+        MvcResult regenerated = mockMvc.perform(post("/api/spaces/invitations")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andReturn();
+        String newCode = readData(regenerated).path("code").asText();
+        org.junit.jupiter.api.Assertions.assertNotEquals(code, newCode);
+
+        // 新码可用
+        mockMvc.perform(post("/api/spaces/join")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(partner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of("code", newCode))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldReturnStableExpiryTimeForTheSameInvitation() throws Exception {
+        String owner = registerAndLogin("expiry-owner");
+        createSpace(owner, "有效期稳定的空间");
+
+        MvcResult first = mockMvc.perform(post("/api/spaces/invitations")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andReturn();
+        MvcResult second = mockMvc.perform(post("/api/spaces/invitations")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertEquals(
+                readData(first).path("expiresAt").asText(),
+                readData(second).path("expiresAt").asText()
+        );
+    }
+
     private String register(String prefix) throws Exception {
         String email = prefix + "-" + UUID.randomUUID() + "@example.com";
         mockMvc.perform(post("/api/auth/register")
