@@ -108,6 +108,16 @@ set -a
 set +a
 ```
 
+在 PowerShell 中则导入到当前进程：
+
+```powershell
+Get-Content .env | ForEach-Object {
+  if ($_ -match '^([^#][^=]*)=(.*)$') {
+    [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+  }
+}
+```
+
 ## 本机 MySQL 与 Redis
 
 本机便携版已安装在 `.local/`，当前数据目录分别为 `.local/mysql/data/` 和 `.local/redis/data/`。MySQL 绑定 `127.0.0.1:13306`，Redis 绑定 `127.0.0.1:16379`（端口写入 `.env`，避免与系统自带服务冲突）；应用库 `our_galaxy` 与测试库 `our_galaxy_test` 已创建，Flyway 按版本自动执行。
@@ -118,30 +128,29 @@ set +a
 
 在项目根目录执行：
 
-```bash
-"./.local/mysql-8.0.44-winx64/bin/mysqld.exe" \
-  --defaults-file="$(pwd)/.local/mysql/my.ini"
+```powershell
+& "D:\java\mysql-8.0.34-winx64\bin\mysqld.exe" --defaults-file="D:\Our-Galaxy\.local\mysql\my.ini"
 ```
 
 配置见 `.local/mysql/my.ini`：UTC、`utf8mb4`、`utf8mb4_0900_ai_ci`、仅监听本机。
 
 ### 启动 Redis
 
-```bash
-set -a
-. ./.env
-set +a
-exec "./.local/redis-server.exe" "./.local/redis/redis.conf" \
-  --requirepass "$REDIS_PASSWORD"
+```powershell
+& ".\.local\redis\Redis-8.10.3-Windows-x64-cygwin\redis-server.exe" ".local/redis/redis.conf"
 ```
 
-配置见 `.local/redis/redis.conf`，启用 AOF 持久化并设置 `requirepass`（本地密码 `1234`，与 `.env` 中的 `REDIS_PASSWORD` 保持一致；`.env.example` 留空以便他人按需填写）。验证连接：
+注意：这是 Cygwin 版 Redis，配置路径必须用**相对路径**（基于当前工作目录），传 Windows 绝对路径会因 `/cygdrive/d/...` 路径拼接失败而启动报错。若要后台运行：
 
-```bash
-set -a
-. ./.env
-set +a
-(cd .local && ./redis-cli.exe -h 127.0.0.1 -p 16379 -a "$REDIS_PASSWORD" ping)
+```powershell
+Start-Process -FilePath ".\.local\redis\Redis-8.10.3-Windows-x64-cygwin\redis-server.exe" `
+  -ArgumentList '.local/redis/redis.conf' -WorkingDirectory (Get-Location) -WindowStyle Hidden
+```
+
+配置见 `.local/redis/redis.conf`，启用 AOF 持久化并设置 `requirepass`（本地密码 `1234`，与 `.env` 中的 `REDIS_PASSWORD` 保持一致；`.env.example` 留空以便他人按需填写）。配置里已写明端口 `16379` 与密码，无需再传命令行参数。验证连接：
+
+```powershell
+& ".\.local\redis\Redis-8.10.3-Windows-x64-cygwin\redis-cli.exe" -p 16379 -a 1234 ping
 ```
 
 预期返回 `PONG`。
@@ -152,18 +161,20 @@ set +a
 
 先确保 MySQL、Redis 已启动。当前机器的 JDK 不在 `PATH` 中，因此显式指定 `JAVA_HOME` 和 Java 可执行文件：
 
-```bash
+```powershell
 cd backend
-set -a
-. ../.env
-set +a
-export JAVA_HOME="D:/JDK"
+Get-Content ../.env | ForEach-Object {
+  if ($_ -match '^([^#][^=]*)=(.*)$') {
+    [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+  }
+}
+$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
 
-./mvnw -q test package
-"D:/JDK/bin/java.exe" -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar
+mvn -q test package
+& "$env:JAVA_HOME\bin\java.exe" -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar
 ```
 
-其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
+注意：本机 `mvnw` 缺少 Wrapper jar 且无法写入本地仓库，请直接使用系统 `mvn`。其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
 
 应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V5_...sql` 等版本文件。
 
