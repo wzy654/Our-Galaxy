@@ -213,7 +213,7 @@ docker compose logs -f backend
 
 - `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/refresh`
 - `GET /api/auth/me`、`POST /api/auth/logout`
-- `GET /api/spaces/current`、`POST /api/spaces`
+- `GET /api/spaces/current`、`POST /api/spaces`、`PUT /api/spaces/{id}`（修改名称、纪念日与简介，纪念日传 null 表示清除）
 - `POST /api/spaces/invitations`、`POST /api/spaces/join`
 - `GET/POST /api/memories`
 - `GET/PUT/DELETE /api/memories/{id}`

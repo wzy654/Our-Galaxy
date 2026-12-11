@@ -7,6 +7,7 @@ import com.ourgalaxy.space.dto.InvitationVO;
 import com.ourgalaxy.space.dto.JoinSpaceRequest;
 import com.ourgalaxy.space.dto.MemberVO;
 import com.ourgalaxy.space.dto.SpaceVO;
+import com.ourgalaxy.space.dto.UpdateSpaceRequest;
 import com.ourgalaxy.user.User;
 import com.ourgalaxy.user.UserMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -73,6 +74,35 @@ public class SpaceService {
         memberMapper.insert(owner);
 
         return toVO(space, owner);
+    }
+
+    /**
+     * 更新当前用户所在空间的名称、纪念日与简介。
+     *
+     * <p>纪念日属于两人共同的信息，因此空间内任一成员都可以修改；
+     * 用户只能操作自己所在的唯一空间。</p>
+     */
+    @Transactional
+    public SpaceVO updateSpace(Long userId, Long spaceId, UpdateSpaceRequest request) {
+        CoupleMember membership = findMembership(userId);
+        if (membership == null) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "请先创建或加入情侣空间");
+        }
+        if (!membership.getCoupleId().equals(spaceId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "宇宙不存在或无权访问");
+        }
+
+        CoupleSpace space = spaceMapper.selectByIdForUpdate(spaceId);
+        if (space == null) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "宇宙不存在或无权访问");
+        }
+
+        space.setName(request.name().trim());
+        space.setAnniversaryDate(request.anniversaryDate());
+        space.setDescription(trimToNull(request.description()));
+        spaceMapper.updateById(space);
+
+        return toVO(space, membership);
     }
 
     public SpaceVO currentSpace(Long userId) {

@@ -401,6 +401,130 @@ class SpaceIsolationIntegrationTest {
         return data;
     }
 
+    @Test
+    void shouldUpdateAnniversaryDateOnlyForMembersOfTheSameSpace() throws Exception {
+        String ownerA = registerAndLogin("anniv-owner-a");
+        String partnerA = registerAndLogin("anniv-partner-a");
+        String outsider = registerAndLogin("anniv-outsider");
+
+        long spaceB = createSpace(outsider, "纪念日宇宙 B");
+
+        // 创建时带上纪念日
+        MvcResult created = mockMvc.perform(post("/api/spaces")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "纪念日宇宙 A",
+                                "anniversaryDate", "2024-05-20",
+                                "description", "初始介绍"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.anniversaryDate").value("2024-05-20"))
+                .andReturn();
+        long spaceId = readData(created).path("id").asLong();
+
+        String invitationA = createInvitation(ownerA);
+        assertEquals(spaceId, joinSpace(partnerA, invitationA));
+
+        // 所有者可以修改纪念日
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "新的宇宙名",
+                                "anniversaryDate", "2023-11-11",
+                                "description", "新的介绍"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("新的宇宙名"))
+                .andExpect(jsonPath("$.data.anniversaryDate").value("2023-11-11"))
+                .andExpect(jsonPath("$.data.description").value("新的介绍"));
+
+        // 修改已持久化
+        mockMvc.perform(get("/api/spaces/current")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.anniversaryDate").value("2023-11-11"));
+
+        // 伴侣成员同样可以修改（纪念日属于两人共同的信息）
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(partnerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "新的宇宙名",
+                                "anniversaryDate", "2022-02-02",
+                                "description", ""
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.anniversaryDate").value("2022-02-02"));
+
+        // 传入 null 可以清除纪念日
+        Map<String, Object> clearPayload = new HashMap<>();
+        clearPayload.put("name", "新的宇宙名");
+        clearPayload.put("anniversaryDate", null);
+        clearPayload.put("description", "");
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(clearPayload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.anniversaryDate").doesNotExist());
+
+        // 非成员无法修改他人空间
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(outsider))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "恶意改名",
+                                "anniversaryDate", "2020-01-01",
+                                "description", ""
+                        ))))
+                .andExpect(status().isNotFound());
+
+        // 不能修改不存在的空间
+        mockMvc.perform(put("/api/spaces/{id}", spaceB + 100000)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "不存在的宇宙",
+                                "anniversaryDate", "2020-01-01",
+                                "description", ""
+                        ))))
+                .andExpect(status().isNotFound());
+
+        // 空名称被拒绝
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "",
+                                "anniversaryDate", "2020-01-01",
+                                "description", ""
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 未来日期被拒绝
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "新的宇宙名",
+                                "anniversaryDate", "2099-01-01",
+                                "description", ""
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 未登录无法修改
+        mockMvc.perform(put("/api/spaces/{id}", spaceId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(Map.of(
+                                "name", "新的宇宙名",
+                                "anniversaryDate", "2020-01-01",
+                                "description", ""
+                        ))))
+                .andExpect(status().isUnauthorized());
+    }
+
     private String register(String prefix) throws Exception {
         String email = prefix + "-" + UUID.randomUUID() + "@example.com";
         mockMvc.perform(post("/api/auth/register")

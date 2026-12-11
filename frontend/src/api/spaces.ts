@@ -1,4 +1,4 @@
-import { get, post } from './http'
+import { get, post, put } from './http'
 import type { CoupleSpace, Invitation } from '@/types/api'
 
 export function fetchCurrentSpace(): Promise<CoupleSpace | null> {
@@ -11,6 +11,17 @@ export function createSpace(input: {
   description: string
 }): Promise<CoupleSpace> {
   return post<CoupleSpace>('/spaces', input)
+}
+
+export function updateSpace(
+  id: number,
+  input: {
+    name: string
+    anniversaryDate: string | null
+    description: string
+  },
+): Promise<CoupleSpace> {
+  return put<CoupleSpace>(`/spaces/${id}`, input)
 }
 
 export function createInvitation(): Promise<Invitation> {

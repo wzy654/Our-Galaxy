@@ -6,10 +6,13 @@ import com.ourgalaxy.space.dto.CreateSpaceRequest;
 import com.ourgalaxy.space.dto.InvitationVO;
 import com.ourgalaxy.space.dto.JoinSpaceRequest;
 import com.ourgalaxy.space.dto.SpaceVO;
+import com.ourgalaxy.space.dto.UpdateSpaceRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,6 +38,15 @@ public class SpaceController {
             @Valid @RequestBody CreateSpaceRequest request
     ) {
         return ApiResponse.success(spaceService.createSpace(principal.userId(), request));
+    }
+
+    @PutMapping("/{id}")
+    public ApiResponse<SpaceVO> update(
+            @AuthenticationPrincipal JwtPrincipal principal,
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateSpaceRequest request
+    ) {
+        return ApiResponse.success(spaceService.updateSpace(principal.userId(), id, request));
     }
 
     @PostMapping("/invitations")
