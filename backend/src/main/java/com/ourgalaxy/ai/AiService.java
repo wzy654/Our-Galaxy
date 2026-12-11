@@ -36,9 +36,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class AiService {
@@ -57,10 +54,10 @@ public class AiService {
     private final CoupleMemberMapper memberMapper;
     private final UserMapper userMapper;
     private final CompanionModelClient modelClient;
+    private final AiSendLockService sendLockService;
     private final AiProperties properties;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
-    private final Map<Long, ReentrantLock> sendLocks = new ConcurrentHashMap<>();
 
     public AiService(
             AiProfileMapper profileMapper,
@@ -73,6 +70,7 @@ public class AiService {
             CoupleMemberMapper memberMapper,
             UserMapper userMapper,
             CompanionModelClient modelClient,
+            AiSendLockService sendLockService,
             AiProperties properties,
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
@@ -87,6 +85,7 @@ public class AiService {
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
         this.modelClient = modelClient;
+        this.sendLockService = sendLockService;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -176,10 +175,7 @@ public class AiService {
     }
 
     public SendMessageResponse sendMessage(Long userId, SendMessageRequest request) {
-        ReentrantLock lock = sendLocks.computeIfAbsent(userId, ignored -> new ReentrantLock());
-        if (!lock.tryLock()) {
-            throw new BusinessException(HttpStatus.CONFLICT, "上一条消息还在生成，请稍候");
-        }
+        String lockToken = sendLockService.acquireOrFail(userId);
 
         try {
             Long coupleId = requireSpace(userId);
@@ -218,7 +214,7 @@ public class AiService {
                 throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "AI 服务处理失败，请稍后重试");
             }
         } finally {
-            lock.unlock();
+            sendLockService.unlock(userId, lockToken);
         }
     }
 
