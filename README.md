@@ -110,7 +110,7 @@ set +a
 
 ## 本机 MySQL 与 Redis
 
-本机便携版已安装在 `.local/`，当前数据目录分别为 `.local/mysql/data/` 和 `.local/redis/data/`。MySQL 绑定 `127.0.0.1:3306`，Redis 绑定 `127.0.0.1:6379`；应用库 `our_galaxy` 与测试库 `our_galaxy_test` 已创建，Flyway 按版本自动执行。
+本机便携版已安装在 `.local/`，当前数据目录分别为 `.local/mysql/data/` 和 `.local/redis/data/`。MySQL 绑定 `127.0.0.1:13306`，Redis 绑定 `127.0.0.1:16379`（端口写入 `.env`，避免与系统自带服务冲突）；应用库 `our_galaxy` 与测试库 `our_galaxy_test` 已创建，Flyway 按版本自动执行。
 
 这些进程目前是开发会话中的后台进程，不是 Windows 服务，重启电脑后需要重新启动。
 
@@ -135,13 +135,13 @@ exec "./.local/redis-server.exe" "./.local/redis/redis.conf" \
   --requirepass "$REDIS_PASSWORD"
 ```
 
-配置见 `.local/redis/redis.conf`，启用 AOF 持久化。验证连接：
+配置见 `.local/redis/redis.conf`，启用 AOF 持久化并设置 `requirepass`（本地密码 `1234`，与 `.env` 中的 `REDIS_PASSWORD` 保持一致；`.env.example` 留空以便他人按需填写）。验证连接：
 
 ```bash
 set -a
 . ./.env
 set +a
-(cd .local && ./redis-cli.exe -h 127.0.0.1 -p 6379 -a "$REDIS_PASSWORD" ping)
+(cd .local && ./redis-cli.exe -h 127.0.0.1 -p 16379 -a "$REDIS_PASSWORD" ping)
 ```
 
 预期返回 `PONG`。
@@ -243,6 +243,13 @@ docker compose logs -f backend
 - 图片仅支持 JPEG/PNG/GIF，校验真实文件内容、大小和像素数，物理文件名随机化。
 - AI 档案、会话和消息都按 `(couple_id, user_id)` 隔离，每位成员与 AI 伴侣各有一段独立对话。
 - 注入 AI 的真实回忆同样按当前空间过滤，只包含本情侣空间内的记录。
+
+## 并发一致性
+
+- AI 发送使用 Redis 分布式锁（`ai:send:lock:{userId}`），`SET NX` + 过期时间保证同一用户同时只有一条对话在生成；锁被占用时返回 409「上一条消息还在生成，请稍候」。
+- 锁值使用随机令牌，解锁通过 Lua 脚本比对令牌后再删除，避免误删其他会话持有的锁；令牌不匹配时保留原锁。
+- 锁设置了 2 分钟过期时间，即使进程异常退出也能自动释放；请求结束（无论成功或失败）都会在 `finally` 中释放锁，不会残留 key。
+- 回忆坐标保存只更新 `position_x`/`position_y`/`position_z` 三列，避免"读-改-写"整个对象把其它字段的并发修改覆盖掉。
 
 ## 编译与测试
 
