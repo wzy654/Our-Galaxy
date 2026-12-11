@@ -15,6 +15,12 @@ public interface CoupleInvitationMapper extends BaseMapper<CoupleInvitation> {
     CoupleInvitation selectByCodeForUpdate(String code);
 
     /**
+     * 不加锁地读出邀请码，用于先确定所属空间再按固定顺序加锁。
+     */
+    @Select("SELECT * FROM couple_invitation WHERE code = #{code} AND deleted = 0")
+    CoupleInvitation selectByCode(String code);
+
+    /**
      * 把该空间下已过期但仍标记为 PENDING 的邀请码置为 EXPIRED。
      */
     @Update("UPDATE couple_invitation SET status = 'EXPIRED' "

@@ -22,6 +22,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -585,6 +591,68 @@ class SpaceIsolationIntegrationTest {
                 readData(first).path("expiresAt").asText(),
                 readData(second).path("expiresAt").asText()
         );
+    }
+
+    @Test
+    void shouldNotDeadlockWhenJoiningAndInvitingConcurrently() throws Exception {
+        // 回归测试：joinSpace 与 createInvitation 曾经以相反顺序加锁
+        // （invitation -> space 与 space -> invitation），并发时会触发 MySQL 死锁。
+        for (int round = 0; round < 3; round++) {
+            String owner = registerAndLogin("race-owner-" + round);
+            String joiner = registerAndLogin("race-joiner-" + round);
+
+            createSpace(owner, "并发空间 " + round);
+            String code = createInvitation(owner);
+
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicInteger failures = new AtomicInteger();
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            Future<?> joinTask = pool.submit(() -> {
+                awaitQuietly(start);
+                try {
+                    int status = mockMvc.perform(post("/api/spaces/join")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(joiner))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsBytes(Map.of("code", code))))
+                            .andReturn().getResponse().getStatus();
+                    // 并发下可能是 200（加入成功）或 409（空间已满），但绝不能是 5xx
+                    if (status >= 500) {
+                        failures.incrementAndGet();
+                    }
+                } catch (Exception exception) {
+                    failures.incrementAndGet();
+                }
+            });
+            Future<?> inviteTask = pool.submit(() -> {
+                awaitQuietly(start);
+                try {
+                    int status = mockMvc.perform(post("/api/spaces/invitations")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                            .andReturn().getResponse().getStatus();
+                    if (status >= 500) {
+                        failures.incrementAndGet();
+                    }
+                } catch (Exception exception) {
+                    failures.incrementAndGet();
+                }
+            });
+
+            start.countDown();
+            joinTask.get(30, TimeUnit.SECONDS);
+            inviteTask.get(30, TimeUnit.SECONDS);
+            pool.shutdownNow();
+
+            // 死锁会以 500 形式暴露，这里必须一次都不出现
+            assertEquals(0, failures.get(), "并发加入与生成邀请码不应出现死锁");
+        }
+    }
+
+    private void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private String register(String prefix) throws Exception {

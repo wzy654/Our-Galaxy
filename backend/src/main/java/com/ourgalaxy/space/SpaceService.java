@@ -174,6 +174,12 @@ public class SpaceService {
             throw new BusinessException(HttpStatus.FORBIDDEN, "只有空间所有者可以作废邀请码");
         }
 
+        // 与 createInvitation / joinSpace 保持一致的加锁顺序：先锁 space，再动 invitation。
+        CoupleSpace space = spaceMapper.selectByIdForUpdate(membership.getCoupleId());
+        if (space == null) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "情侣空间不存在");
+        }
+
         int revoked = invitationMapper.revokePendingInvitations(membership.getCoupleId());
         if (revoked == 0) {
             throw new BusinessException(HttpStatus.NOT_FOUND, "没有可作废的邀请码");
@@ -188,8 +194,22 @@ public class SpaceService {
         }
 
         String code = request.code().trim().toUpperCase();
-        CoupleInvitation invitation = invitationMapper.selectByCodeForUpdate(code);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        // 先无锁读出邀请码所属空间，再按「space -> invitation」的固定顺序加锁。
+        // 之前这里先锁 invitation 再锁 space，与 createInvitation 的顺序相反，
+        // 两个操作并发时会交叉持锁触发 MySQL 死锁。
+        CoupleInvitation preview = invitationMapper.selectByCode(code);
+        if (preview == null) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "邀请码无效或已过期");
+        }
+
+        CoupleSpace space = spaceMapper.selectByIdForUpdate(preview.getCoupleId());
+        if (space == null) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "情侣空间不存在");
+        }
+
+        CoupleInvitation invitation = invitationMapper.selectByCodeForUpdate(code);
         if (invitation == null || !PENDING.equals(invitation.getStatus())
                 || !invitation.getExpiresAt().isAfter(now)) {
             // 邀请码确实存在但已过期时，把状态同步为 EXPIRED 再报错。
@@ -201,10 +221,6 @@ public class SpaceService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "邀请码无效或已过期");
         }
 
-        CoupleSpace space = spaceMapper.selectByIdForUpdate(invitation.getCoupleId());
-        if (space == null) {
-            throw new BusinessException(HttpStatus.NOT_FOUND, "情侣空间不存在");
-        }
         if (countMembers(space.getId()) >= 2) {
             throw new BusinessException(HttpStatus.CONFLICT, "该空间已满");
         }
