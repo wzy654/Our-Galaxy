@@ -5,7 +5,11 @@ import com.ourgalaxy.common.exception.BusinessException;
 import com.ourgalaxy.file.FileMapper;
 import com.ourgalaxy.file.FileObject;
 import com.ourgalaxy.file.FileService;
+import com.ourgalaxy.memory.MemoryService;
+import com.ourgalaxy.memory.dto.MemoryRequest;
+import com.ourgalaxy.memory.dto.MemoryVO;
 import com.ourgalaxy.space.SpaceService;
+import org.springframework.transaction.annotation.Isolation;
 import com.ourgalaxy.space.dto.MemberVO;
 import com.ourgalaxy.space.dto.SpaceVO;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +31,7 @@ public class CapsuleService {
     private final SpaceService spaces;
     private final FileService files;
     private final FileMapper fileMapper;
+    private final MemoryService memories;
 
     private Long currentSpace(Long userId) {
         Long id = spaces.currentCoupleId(userId);
@@ -137,17 +142,45 @@ public class CapsuleService {
         return view(item, userId, now);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public MemoryVO share(Long userId, Long id, int utcOffsetMinutes) {
+        Capsule item = capsules.lockForRecipient(id, currentSpace(userId), userId);
+        if (item == null) throw notFound();
+        if (!item.readable(userId, LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "拆封后才能保存为共同回忆");
+        }
+        // Serialize both members' requests. A retry returns the existing, possibly edited memory.
+        Long existing = linkedMemory(item);
+        if (existing != null) return memories.get(userId, existing);
+        List<Long> copies = photoIds(item).stream()
+                .map(fileId -> files.copyCapsulePhoto(userId, id, fileId)).toList();
+        MemoryVO result = memories.create(userId, new MemoryRequest(null, item.getTitle(), item.getContent(),
+                item.getOpenedAt().plusMinutes(utcOffsetMinutes).toLocalDate(), null, null, null,
+                null, null, null, "GOLDEN", List.of("时间胶囊"), copies));
+        capsules.update(null, Wrappers.<Capsule>lambdaUpdate()
+                .eq(Capsule::getId, id).eq(Capsule::getCoupleId, item.getCoupleId())
+                .set(Capsule::getMemoryId, result.id()));
+        return result;
+    }
+
+    private Long linkedMemory(Capsule item) {
+        return item.getMemoryId() == null ? null : capsules.activeMemory(item.getMemoryId(), item.getCoupleId());
+    }
+
     private CapsuleView.Detail view(Capsule item, Long userId, LocalDateTime now) {
         CapsuleView summary = CapsuleView.of(item, userId);
-        if (!item.readable(userId, now)) return new CapsuleView.Detail(summary, null, null);
-        List<Long> ids = fileMapper.selectList(Wrappers.<FileObject>lambdaQuery()
+        if (!item.readable(userId, now)) return new CapsuleView.Detail(summary, null, null, null);
+        return new CapsuleView.Detail(summary, item.getContent(), photoIds(item), linkedMemory(item));
+    }
+
+    private List<Long> photoIds(Capsule item) {
+        return fileMapper.selectList(Wrappers.<FileObject>lambdaQuery()
                         .select(FileObject::getId)
                         .eq(FileObject::getCoupleId, item.getCoupleId())
                         .eq(FileObject::getPurpose, "CAPSULE")
                         .eq(FileObject::getCapsuleId, item.getId())
                         .orderByAsc(FileObject::getId))
                 .stream().map(FileObject::getId).toList();
-        return new CapsuleView.Detail(summary, item.getContent(), ids);
     }
 
     private BusinessException notFound() {

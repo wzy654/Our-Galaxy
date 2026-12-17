@@ -29,6 +29,9 @@ public interface CapsuleMapper extends BaseMapper<Capsule> {
             """)
     Capsule lockForRecipient(Long id, Long coupleId, Long userId);
 
+    @Select("SELECT id FROM memory_event WHERE id=#{memoryId} AND couple_id=#{coupleId} AND deleted=0")
+    Long activeMemory(Long memoryId, Long coupleId);
+
     default Capsule forPhoto(Long id, Long coupleId) {
         return selectOne(Wrappers.<Capsule>lambdaQuery()
                 .select(Capsule::getRecipientUserId, Capsule::getOpenAt, Capsule::getStatus)

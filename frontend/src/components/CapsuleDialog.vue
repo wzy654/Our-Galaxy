@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { fetchCapsule, openCapsule, sealCapsule, type Capsule, type CapsuleDetail, type Recipient } from '@/api/capsules'
-import type { CoupleSpace } from '@/types/api'
+import { fetchCapsule, openCapsule, sealCapsule, shareCapsule, type Capsule, type CapsuleDetail, type Recipient } from '@/api/capsules'
+import type { CoupleSpace, Memory } from '@/types/api'
 import { countdown, displayTime, localInputDate, stateOf } from '@/utils/capsules'
 import MemoryImage from './MemoryImage.vue'
 
@@ -13,7 +13,7 @@ const props = defineProps<{
   error: string
   loaded: boolean
 }>()
-const emit = defineEmits<{ close: []; update: [item: Capsule]; retry: [] }>()
+const emit = defineEmits<{ close: []; update: [item: Capsule]; retry: []; saved: [memory: Memory]; viewMemory: [id: number] }>()
 const mode = ref<'list' | 'write' | 'detail'>('list')
 const title = ref('')
 const content = ref('')
@@ -88,7 +88,7 @@ function reply(item: Capsule) {
   failure.value = ''
 }
 
-async function close() {
+async function leave(memoryId?: number) {
   if (busy.value) return
   if (hasDraft.value) {
     try {
@@ -97,7 +97,34 @@ async function close() {
       })
     } catch { return }
   }
+  if (memoryId) emit('viewMemory', memoryId)
   emit('close')
+}
+
+function close() {
+  return leave()
+}
+
+async function share() {
+  const letter = detail.value
+  if (busy.value || !letter?.content || !letter.capsule.openedAt || letter.memoryId) return
+  busy.value = true
+  failure.value = ''
+  try {
+    try {
+      await ElMessageBox.confirm(
+        '标题、正文和照片将复制到共同回忆。当前和以后加入空间的成员都能查看，正文也可能发送给 AI 伴侣的模型服务。原信的阅读权限保持不变。',
+        '保存为共同回忆？', { confirmButtonText: '确认分享', cancelButtonText: '保留在信箱', type: 'warning' },
+      )
+    } catch { return }
+    if (!active) return
+    const memory = await shareCapsule(letter.capsule.id, letter.capsule.openedAt)
+    if (!active) return
+    letter.memoryId = memory.id
+    emit('saved', memory)
+  } catch (cause) {
+    failure.value = cause instanceof Error ? cause.message : '保存失败，请稍后重试'
+  } finally { busy.value = false }
 }
 
 function addPhotos(event: Event) {
@@ -270,6 +297,9 @@ watch(() => props.items, (items) => {
         <template v-if="detail?.content">
           <button v-if="!hasDraft" type="button" class="gold reply" :disabled="busy" @click="reply(selected)">写回信</button>
           <p v-else>信箱中还有未封存的草稿，请先处理草稿再回信。</p>
+          <button v-if="detail.memoryId" type="button" class="share" :disabled="busy"
+            @click="leave(detail.memoryId)">查看共同回忆 ›</button>
+          <button v-else type="button" class="share" :disabled="busy" @click="share">保存为共同回忆</button>
         </template>
       </template>
       <template v-else>
@@ -400,6 +430,7 @@ textarea { resize: vertical; }
 .recipients { display: flex; padding: 4px; }
 .recipients button { flex: 1; padding: 8px 4px; color: #a8afc2; border-radius: 9px; }
 .recipients [aria-pressed="true"] { color: #ebce9c; background: #d1a76b24; }
+.share { display: block; margin: 12px auto 0; color: #dbc28f; }
 .reply { margin-top: 20px; }
 .reference { overflow-wrap: anywhere; }
 nav { border-top: 1px solid #e3c38330; padding-top: 12px; margin-top: 18px; }

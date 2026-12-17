@@ -948,6 +948,57 @@ class SpaceIsolationIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)));
     }
 
+    @Test
+    void sharingCopiesPhotosOnceWithoutChangingThePrivateLetter() throws Exception {
+        String owner = registerAndLogin("share-owner");
+        String partner = registerAndLogin("share-partner");
+        String outsider = registerAndLogin("share-other");
+        createSpace(owner, "星图");
+        createSpace(outsider, "别处");
+        joinSpace(partner, createInvitation(owner));
+        long id = readData(mockMvc.perform(multipart("/api/capsules")
+                        .file(new MockMultipartFile("letter", "letter.json", "application/json", objectMapper.writeValueAsBytes(letter("SELF"))))
+                        .file(new MockMultipartFile("photos", "photo.png", "image/png", pngImage().getBytes()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk()).andReturn()).path("id").asLong();
+        makeDue(id);
+        share(owner, id, true).andExpect(status().isConflict());
+        JsonNode opened = readData(mockMvc.perform(post("/api/capsules/{id}/open", id)
+                .header(HttpHeaders.AUTHORIZATION, bearer(owner))).andExpect(status().isOk()).andReturn());
+        long original = opened.path("photoIds").get(0).asLong();
+        share(partner, id, true).andExpect(status().isNotFound());
+        share(outsider, id, true).andExpect(status().isNotFound());
+        share(owner, id, false).andExpect(status().isBadRequest());
+        String day = java.time.Instant.parse(opened.path("capsule").path("openedAt").asText())
+                .atOffset(java.time.ZoneOffset.ofHours(8)).toLocalDate().toString();
+        JsonNode result = readData(share(owner, id, true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.eventDate").value(day))
+                .andExpect(jsonPath("$.data.tags[0]").value("时间胶囊"))
+                .andExpect(jsonPath("$.data.content").value("只有收件人能看到")).andReturn());
+        long memoryId = result.path("id").asLong();
+        long copy = result.path("media").get(0).path("fileId").asLong();
+        assertNotEquals(original, copy);
+        share(owner, id, true).andExpect(jsonPath("$.data.id").value(memoryId));
+        mockMvc.perform(get("/api/files/{id}", copy).header(HttpHeaders.AUTHORIZATION, bearer(partner)))
+                .andExpect(status().isOk()).andExpect(content().bytes(pngImage().getBytes()));
+        assertPhotoUnavailable(original, partner);
+        assertPhotoUnavailable(copy, outsider);
+        mockMvc.perform(get("/api/capsules/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.memoryId").value(memoryId));
+        mockMvc.perform(delete("/api/memories/{id}", memoryId).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/capsules/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.memoryId").doesNotExist())
+                .andExpect(jsonPath("$.data.photoIds[0]").value(original));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions share(String token, long id, boolean confirm)
+            throws Exception {
+        return mockMvc.perform(post("/api/capsules/{id}/memory", id).header(HttpHeaders.AUTHORIZATION, bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(Map.of("confirmSharing", confirm, "utcOffsetMinutes", 480))));
+    }
+
     private long seal(String token, String recipient) throws Exception {
         return readData(mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(letter(recipient))))

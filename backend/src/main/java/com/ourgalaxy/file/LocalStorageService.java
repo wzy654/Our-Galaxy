@@ -93,6 +93,21 @@ public class LocalStorageService {
         }
     }
 
+    StoredFile copyPhoto(FileObject source) {
+        Path original = load(source.getStorageKey());
+        String name = original.getFileName().toString();
+        Path copy = original.resolveSibling(UUID.randomUUID() + name.substring(name.lastIndexOf('.')));
+        String key = root.relativize(copy).toString().replace('\\', '/');
+        try {
+            Files.copy(original, copy);
+            return new StoredFile(key, source.getMimeType(), source.getSizeBytes(), source.getChecksumSha256(),
+                    source.getWidth(), source.getHeight());
+        } catch (IOException error) {
+            deleteQuietly(key);
+            throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "照片复制失败，请稍后重试");
+        }
+    }
+
     public Path load(String storageKey) {
         Path path = root.resolve(storageKey).normalize();
         if (!path.startsWith(root) || !Files.isRegularFile(path)) {

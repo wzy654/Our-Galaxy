@@ -300,6 +300,8 @@ onBeforeUnmount(() => {
       @close="mailboxOpen = false"
       @retry="refresh"
       @update="update"
+      @saved="handleSaved"
+      @view-memory="selectMemory"
     />
     <MemoryTimeline v-if="timelineOpen" v-model="timelineOpen" :stars="memories" @select="selectMemory" />
     <MemoryDetailPanel

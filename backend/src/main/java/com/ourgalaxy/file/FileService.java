@@ -54,6 +54,21 @@ public class FileService {
         LocalStorageService.StoredFile storedFile = coupleId == null
                 ? localStorageService.storePersonal(multipartFile, userId)
                 : localStorageService.store(multipartFile, coupleId);
+        return registerImage(userId, coupleId, capsuleId, purpose, multipartFile.getOriginalFilename(), storedFile);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Long copyCapsulePhoto(Long userId, Long capsuleId, Long fileId) {
+        FileObject photo = getAuthorizedFile(userId, fileId).file();
+        if (!"CAPSULE".equals(photo.getPurpose()) || !capsuleId.equals(photo.getCapsuleId())) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "随信照片不存在");
+        }
+        return registerImage(userId, photo.getCoupleId(), null, "MEMORY", photo.getOriginalName(),
+                localStorageService.copyPhoto(photo)).id();
+    }
+
+    private FileVO registerImage(Long userId, Long coupleId, Long capsuleId, String purpose,
+                                 String filename, LocalStorageService.StoredFile storedFile) {
         // 任意一张图失败，随事务清理本次已写入的所有原图。
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -68,7 +83,7 @@ public class FileService {
         file.setPurpose(purpose);
         file.setStorageProvider("LOCAL");
         file.setStorageKey(storedFile.storageKey());
-        file.setOriginalName(safeOriginalName(multipartFile.getOriginalFilename()));
+        file.setOriginalName(safeOriginalName(filename));
         file.setMimeType(storedFile.mimeType());
         file.setSizeBytes(storedFile.sizeBytes());
         file.setChecksumSha256(storedFile.checksumSha256());

@@ -24,5 +24,5 @@ public record CapsuleView(
     public record Mailbox(Instant serverTime, List<CapsuleView> items) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Detail(CapsuleView capsule, String content, List<Long> photoIds) {}
+    public record Detail(CapsuleView capsule, String content, List<Long> photoIds, Long memoryId) {}
 }

@@ -2,7 +2,12 @@ package com.ourgalaxy.capsule;
 
 import com.ourgalaxy.common.result.ApiResponse;
 import com.ourgalaxy.common.security.JwtPrincipal;
+import com.ourgalaxy.memory.dto.MemoryVO;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -44,6 +49,17 @@ public class CapsuleController {
     @GetMapping("/{id}")
     public ApiResponse<CapsuleView.Detail> detail(@AuthenticationPrincipal JwtPrincipal user, @PathVariable Long id) {
         return ApiResponse.success(service.detail(user.userId(), id));
+    }
+
+    public record ShareRequest(
+            @AssertTrue(message = "请确认将信件分享至共同回忆") boolean confirmSharing,
+            @NotNull @Min(-840) @Max(840) Integer utcOffsetMinutes
+    ) {}
+
+    @PostMapping("/{id}/memory")
+    public ApiResponse<MemoryVO> share(@AuthenticationPrincipal JwtPrincipal user, @PathVariable Long id,
+                                       @Valid @RequestBody ShareRequest request) {
+        return ApiResponse.success(service.share(user.userId(), id, request.utcOffsetMinutes()));
     }
 
     @PostMapping("/{id}/open")

@@ -177,7 +177,7 @@ mvn -q test package
 
 注意：本机 `mvnw` 缺少 Wrapper jar 且无法写入本地仓库，请直接使用系统 `mvn`。其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
 
-应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V9__...sql` 等版本文件。
+应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V10__...sql` 等版本文件。
 
 ### 2. 启动前端
 
@@ -225,6 +225,7 @@ docker compose logs -f backend
 - `PATCH /api/memories/{id}/position`
 - `GET /api/capsules`（信封列表及服务器时间）、`POST /api/capsules`（创建并封存）
 - `GET /api/capsules/{id}`（信封或已拆信件）、`POST /api/capsules/{id}/open`（到期拆封）
+- `POST /api/capsules/{id}/memory`（收信人确认后将已拆封的信保存为共同回忆）
 - `POST /api/files`、`POST /api/files/avatar`、`GET /api/files/{id}`
 - `PUT /api/users/me`
 - `GET /api/ai/companion`、`POST /api/ai/conversation/messages`（`GET` 返回 `sharedMemoryCount`）
@@ -267,6 +268,7 @@ docker compose logs -f backend
 
 - 两人均已加入时，“我们”可选“共同拆封”（`jointOpening: true`）。到期后双方各调用一次开启接口，无需同时在线。第一人确认后返回 `waitingForPartner: true`，重复确认无效。第二人确认后才公开正文和照片。
 - 拆封后，收信人可以写回信并单独设定时间、附照片。创建时传 `replyToId`，私信回复原作者，写给自己的信仅本人可回复和阅读，共同信件回复给双方。详情页可在原信与回信间跳转。
+- 收信人可在拆封后选择「保存为共同回忆」。标题、正文和照片将复制到空间，当前及以后加入的成员均可查看，正文可能作为 AI 伴侣的上下文发送给模型服务。保存接口要求 `confirmSharing: true` 和拆封时本地相对 UTC 的偏移分钟数 `utcOffsetMinutes`，例如北京时间为 480。回忆以拆封日为日期，带“时间胶囊”标签和金色星标。重复保存返回同一条有效回忆，编辑、删除回忆不改变原信。删除后可从原信重新保存。
 - 星图中的胶囊星可点击，信箱显示倒计时。首页提示可拆封数量和下次开启时间。提醒仅在站内显示。
 - 后端按 UTC 判断是否到期。提前拆封返回 409。到期后仍需主动拆封，首次开启人和时间只记录一次。拆封前无法通过详情、原图或缩略图接口读取信件内容。胶囊采用服务端访问控制，正文在数据库中明文保存，不自动加入 AI 对话上下文。
 - 创建时提交 JSON，包含 `title`（最多 200 字符）、`content`（最多 20,000 字符）、`recipient` 和 `openAt`（ISO 8601 时间，含时区）。附照片时使用 `multipart/form-data`，将 JSON 放在 `letter` 部分，照片使用重复的 `photos` 字段，最多 3 张，合计不超过 10 MB。
@@ -323,8 +325,8 @@ npm run build
 
 ### 验收记录（2026-12-17）
 
-- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V8 迁移，40 个后端测试通过。时间胶囊测试覆盖提前拆封、到期未拆、重复拆封、收信权限、跨空间访问和附件鉴权。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
-- 前端 37 个测试通过，类型检查和生产构建通过。胶囊测试覆盖倒计时、封存、主动拆封、跨设备刷新失败后的恢复和星球点击。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
+- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V9 迁移，41 个后端测试通过。时间胶囊测试覆盖提前拆封、到期未拆、重复拆封、收信权限、跨空间访问、附件鉴权、双人确认、回信权限与共享副本隔离。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
+- 前端 38 个测试通过，类型检查和生产构建通过。胶囊测试覆盖倒计时、封存、主动拆封、跨设备刷新失败后的恢复和星球点击。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
 
 ### 历史验收记录（2026-12-07）
 
@@ -338,7 +340,7 @@ npm run build
 ## 数据库迁移
 
 - 迁移目录：`backend/src/main/resources/db/migration`
-- 当前版本：`V8__capsule_replies.sql`
+- 当前版本：`V9__capsule_memory.sql`
 - 共 17 张表：`user`、`couple_space`、`couple_member`、`couple_invitation`、`memory_event`、`file_object`、`memory_media`、`memory_tag`、`capsule`、`ai_record`、`ai_profile`、`ai_profile_revision`、`ai_conversation`、`ai_message`、`place_memory`、`place_media`、`annual_report`
 - 所有空间业务表包含 `couple_id`；个人头像文件是例外，`file_object.couple_id` 允许为 `NULL`，通过 `purpose` 和 `uploader_id` 限制所有权。
 - `DATETIME(6)` 统一为 UTC，`DATE` 表示不带时区的日历日期
@@ -346,6 +348,6 @@ npm run build
 
 ## 当前边界与下一阶段
 
-时间胶囊已支持封存、到期拆封、共同拆封、重读和回信。后续可加入由收信人主动选择将信件保存为共同回忆的功能。
+时间胶囊已支持封存、到期拆封、共同拆封、重读、回信和保存为共同回忆。
 
 地点地图（Love Map）、年度报告与未来模拟器尚未实现。

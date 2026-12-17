@@ -17,6 +17,7 @@ public class Capsule extends BaseEntity {
     private Boolean jointOpening;
     private Long confirmedById;
     private Long replyToId;
+    private Long memoryId;
     private String title;
     private String content;
     private LocalDateTime openAt;

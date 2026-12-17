@@ -1,3 +1,4 @@
+import type { Memory } from '@/types/api'
 import { get, post } from './http'
 
 export type Recipient = 'SELF' | 'PARTNER' | 'BOTH'
@@ -31,6 +32,7 @@ export interface CapsuleDetail {
   capsule: Capsule
   content?: string
   photoIds?: number[]
+  memoryId?: number
 }
 
 export function fetchMailbox() {
@@ -51,4 +53,10 @@ export function sealCapsule(letter: Letter, photos: File[]) {
   data.append('letter', new Blob([JSON.stringify(letter)], { type: 'application/json' }))
   for (const file of photos) data.append('photos', file)
   return post<Capsule>('/capsules', data, { timeout: 60_000 })
+}
+
+export function shareCapsule(id: number, openedAt: string) {
+  return post<Memory>(`/capsules/${id}/memory`, {
+    confirmSharing: true, utcOffsetMinutes: -new Date(openedAt).getTimezoneOffset(),
+  })
 }

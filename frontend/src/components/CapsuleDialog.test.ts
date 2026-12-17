@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
-import { fetchCapsule, openCapsule, sealCapsule, type Capsule } from '@/api/capsules'
+import { ElMessageBox } from 'element-plus/es'
+import type { Memory } from '@/types/api'
+import { fetchCapsule, openCapsule, sealCapsule, shareCapsule, type Capsule } from '@/api/capsules'
 import CapsuleDialog from './CapsuleDialog.vue'
 import { countdown, localInputDate, stateOf } from '@/utils/capsules'
 
-vi.mock('@/api/capsules', () => ({ fetchCapsule: vi.fn(), openCapsule: vi.fn(), sealCapsule: vi.fn() }))
+vi.mock('@/api/capsules', () => ({ fetchCapsule: vi.fn(), openCapsule: vi.fn(), sealCapsule: vi.fn(), shareCapsule: vi.fn() }))
 vi.mock('element-plus/es', async (original) => ({
   ...await original<typeof import('element-plus/es')>(),
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
@@ -24,9 +26,12 @@ async function mountDialog(initialId: number | null, item = envelope) {
   const now = ref(due - 1000)
   const update = vi.fn()
   const retry = vi.fn()
+  const saved = vi.fn()
+  const viewMemory = vi.fn()
   const items = ref([item])
   vi.mocked(fetchCapsule).mockResolvedValue({ capsule: item })
   const app = createApp({ render: () => h(CapsuleDialog, {
+    onSaved: saved, onViewMemory: viewMemory,
     now: now.value, items: items.value, initialId, loaded: true, error: '', onUpdate: update, onRetry: retry,
     space: { id: 1, name: '时光', members: [], memberCount: 1, role: 'OWNER', anniversaryDate: null, description: null },
   }) })
@@ -35,7 +40,7 @@ async function mountDialog(initialId: number | null, item = envelope) {
   await nextTick()
   await nextTick()
   const dialog = document.querySelector<HTMLElement>('.capsule-dialog')!
-  return { dialog, now, update, retry, items }
+  return { dialog, now, update, retry, items, saved, viewMemory }
 }
 
 afterEach(() => {
@@ -67,6 +72,28 @@ describe('capsule delivery', () => {
     dialog.querySelector<HTMLButtonElement>('.primary')!.click()
     await vi.waitFor(() => expect(dialog.textContent).toContain('那天我们看到了鲸鱼。'))
     expect(openCapsule).toHaveBeenCalledWith(27)
+  })
+
+  it('requires consent before sharing, then navigates to the existing memory', async () => {
+    const opened = { ...envelope, openedAt: envelope.openAt, openedById: 1 }
+    vi.mocked(fetchCapsule).mockResolvedValueOnce({ capsule: opened, content: '仅自己可读' })
+    const { dialog, saved, viewMemory } = await mountDialog(27, opened)
+    const button = dialog.querySelector<HTMLButtonElement>('.share')!
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    button.click()
+    await nextTick()
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(button.disabled).toBe(false))
+    expect(shareCapsule).not.toHaveBeenCalled()
+    const memory = { id: 112 } as Memory
+    vi.mocked(shareCapsule).mockResolvedValueOnce(memory)
+    button.click()
+    await vi.waitFor(() => expect(dialog.textContent).toContain('查看共同回忆'))
+    expect(shareCapsule).toHaveBeenCalledWith(27, envelope.openAt)
+    expect(saved).toHaveBeenCalledWith(memory)
+    dialog.querySelector<HTMLButtonElement>('.share')!.click()
+    expect(viewMemory).toHaveBeenCalledWith(112)
+    expect(shareCapsule).toHaveBeenCalledTimes(1)
   })
 
   it('starts a separate reply addressed to the author without copying private content', async () => {
