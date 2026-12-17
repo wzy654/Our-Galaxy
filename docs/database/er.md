@@ -22,6 +22,7 @@ erDiagram
     user ||--o{ capsule : writes
     user |o--o{ capsule : receives
     user |o--o{ capsule : opens
+    capsule |o--o{ capsule : replies
     capsule |o--o{ file_object : attaches
 
     couple_space ||--o{ ai_record : owns
@@ -139,6 +140,7 @@ erDiagram
         datetime open_at
         boolean joint_opening
         bigint confirmed_by_id FK
+        bigint reply_to_id FK
         datetime opened_at
         bigint opened_by_id FK
         enum status

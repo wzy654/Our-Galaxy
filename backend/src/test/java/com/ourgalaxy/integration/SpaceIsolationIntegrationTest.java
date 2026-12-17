@@ -907,6 +907,47 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(jsonPath("$.data.photoIds[0]").value(file));
     }
 
+    @Test
+    void repliesRequireReadableMailAndPreserveTheAudience() throws Exception {
+        String owner = registerAndLogin("reply-owner");
+        String partner = registerAndLogin("reply-partner");
+        String outsider = registerAndLogin("reply-else");
+        createSpace(owner, "时光");
+        createSpace(outsider, "别处");
+        joinSpace(partner, createInvitation(owner));
+        long id = seal(owner, "PARTNER");
+        makeDue(id);
+        sendReply(partner, id, "PARTNER").andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/capsules/{id}/open", id).header(HttpHeaders.AUTHORIZATION, bearer(partner)))
+                .andExpect(status().isOk());
+        sendReply(owner, id, "PARTNER").andExpect(status().isNotFound());
+        sendReply(outsider, id, "SELF").andExpect(status().isNotFound());
+        sendReply(partner, id, "BOTH").andExpect(status().isBadRequest());
+        long reply = readData(sendReply(partner, id, "PARTNER").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.replyToId").value(id)).andReturn()).path("id").asLong();
+        mockMvc.perform(get("/api/capsules/{id}", reply).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.capsule.replyToId").value(id))
+                .andExpect(jsonPath("$.data.content").doesNotExist());
+        makeDue(reply);
+        mockMvc.perform(post("/api/capsules/{id}/open", reply).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.content").value("回信正文"));
+        long self = seal(owner, "SELF");
+        makeDue(self);
+        mockMvc.perform(post("/api/capsules/{id}/open", self).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk());
+        sendReply(owner, self, "PARTNER").andExpect(status().isBadRequest());
+        sendReply(owner, self, "SELF").andExpect(status().isOk());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions sendReply(String token, long id, String recipient)
+            throws Exception {
+        Map<String, Object> request = new HashMap<>(letter(recipient));
+        request.put("replyToId", id);
+        request.put("content", "回信正文");
+        return mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(token))
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)));
+    }
+
     private long seal(String token, String recipient) throws Exception {
         return readData(mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(letter(recipient))))

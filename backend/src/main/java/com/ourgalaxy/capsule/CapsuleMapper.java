@@ -14,7 +14,8 @@ public interface CapsuleMapper extends BaseMapper<Capsule> {
         return selectList(Wrappers.<Capsule>lambdaQuery()
                 .select(Capsule::getId, Capsule::getTitle, Capsule::getCreatorId, Capsule::getRecipientUserId,
                         Capsule::getCreateTime, Capsule::getOpenAt, Capsule::getOpenedAt,
-                        Capsule::getOpenedById, Capsule::getStatus, Capsule::getJointOpening, Capsule::getConfirmedById)
+                        Capsule::getOpenedById, Capsule::getStatus, Capsule::getJointOpening,
+                        Capsule::getConfirmedById, Capsule::getReplyToId)
                 .eq(Capsule::getCoupleId, coupleId)
                 .and(q -> q.isNull(Capsule::getRecipientUserId)
                         .or().eq(Capsule::getRecipientUserId, userId)

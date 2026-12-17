@@ -9,7 +9,7 @@ import java.util.List;
 public record CapsuleView(
         Long id, Long creatorId, Long recipientUserId, String title, Instant createdAt,
         Instant openAt, Instant openedAt, Long openedById, boolean recipient,
-        boolean jointOpening, Long confirmedById, boolean waitingForPartner
+        boolean jointOpening, Long confirmedById, boolean waitingForPartner, Long replyToId
 ) {
     static CapsuleView of(Capsule item, Long userId) {
         return new CapsuleView(item.getId(), item.getCreatorId(), item.getRecipientUserId(),
@@ -18,7 +18,7 @@ public record CapsuleView(
                 item.getOpenedAt() == null ? null : item.getOpenedAt().toInstant(ZoneOffset.UTC),
                 item.getOpenedById(), item.isRecipient(userId),
                 Boolean.TRUE.equals(item.getJointOpening()), item.getConfirmedById(),
-                item.getOpenedAt() == null && userId.equals(item.getConfirmedById()));
+                item.getOpenedAt() == null && userId.equals(item.getConfirmedById()), item.getReplyToId());
     }
 
     public record Mailbox(Instant serverTime, List<CapsuleView> items) {}

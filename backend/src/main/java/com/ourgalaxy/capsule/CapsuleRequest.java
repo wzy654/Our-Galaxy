@@ -11,6 +11,7 @@ public record CapsuleRequest(
         @NotBlank @Size(max = 20000) String content,
         @NotNull Recipient recipient,
         boolean jointOpening,
+        Long replyToId,
         @NotNull Instant openAt
 ) {
     public enum Recipient { SELF, PARTNER, BOTH }

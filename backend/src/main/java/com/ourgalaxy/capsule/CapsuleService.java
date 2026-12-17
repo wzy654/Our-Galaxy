@@ -67,7 +67,20 @@ public class CapsuleService {
         if (request.jointOpening() && space.memberCount() < 2) {
             throw new BusinessException(HttpStatus.CONFLICT, "伴侣加入后才能选择共同拆封");
         }
+        if (request.replyToId() != null) {
+            Capsule original = capsules.selectOne(Wrappers.<Capsule>lambdaQuery()
+                    .eq(Capsule::getCoupleId, space.id()).eq(Capsule::getId, request.replyToId()));
+            if (original == null || !original.readable(userId, LocalDateTime.now(ZoneOffset.UTC))) {
+                throw notFound();
+            }
+            // Shared letters stay shared. Personal replies go back only to the original author.
+            Long expected = original.getRecipientUserId() == null ? null : original.getCreatorId();
+            if (!java.util.Objects.equals(expected, recipient)) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST, "回信的收信人必须与原信匹配");
+            }
+        }
         Capsule item = new Capsule();
+        item.setReplyToId(request.replyToId());
         item.setJointOpening(request.jointOpening());
         item.setCoupleId(space.id());
         item.setCreatorId(userId);

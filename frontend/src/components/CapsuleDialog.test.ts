@@ -69,6 +69,26 @@ describe('capsule delivery', () => {
     expect(openCapsule).toHaveBeenCalledWith(27)
   })
 
+  it('starts a separate reply addressed to the author without copying private content', async () => {
+    const received = { ...envelope, recipientUserId: 2, openedById: 2, openedAt: envelope.openAt }
+    vi.mocked(fetchCapsule).mockResolvedValueOnce({ capsule: received, content: '原文' })
+    const { dialog } = await mountDialog(27, received)
+    dialog.querySelector<HTMLButtonElement>('.reply')!.click()
+    await nextTick()
+    expect(dialog.textContent).toContain('寄给伴侣')
+    expect(dialog.querySelector('.recipients')).toBeNull()
+    const body = dialog.querySelector('textarea')!
+    expect(body.value).toBe('')
+    body.value = '新年见'
+    body.dispatchEvent(new Event('input'))
+    vi.mocked(sealCapsule).mockResolvedValueOnce({ ...envelope, id: 28, replyToId: 27 })
+    dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await vi.waitFor(() => expect(dialog.textContent).toContain('查看原信'))
+    expect(sealCapsule).toHaveBeenCalledWith(expect.objectContaining({
+      replyToId: 27, recipient: 'PARTNER', content: '新年见',
+    }), [])
+  })
+
   it('waits after the first confirmation and reveals only after the second member confirms', async () => {
     const joint = { ...envelope, recipientUserId: null, jointOpening: true }
     const { now, items, dialog } = await mountDialog(27, joint)

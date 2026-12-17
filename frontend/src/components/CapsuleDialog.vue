@@ -19,6 +19,7 @@ const title = ref('')
 const content = ref('')
 const recipient = ref<Recipient>('SELF')
 const joint = ref(false)
+const replyingTo = ref<Capsule>()
 const openDate = ref(localInputDate(new Date(props.now + 86400000)))
 const photos = ref<File[]>([])
 const busy = ref(false)
@@ -28,6 +29,12 @@ const sealed = ref(false)
 const revealed = ref(false)
 const selected = computed(() => detail.value?.capsule)
 const status = computed(() => selected.value && stateOf(selected.value, props.now))
+const hasDraft = computed(() => !!(replyingTo.value || title.value || content.value || photos.value.length))
+const related = computed(() => {
+  const current = selected.value
+  if (!current) return []
+  return props.items.filter((item) => item.id === current.replyToId || item.replyToId === current.id)
+})
 const ready = computed(() => props.items.filter((item) => stateOf(item, props.now) === 'ready'))
 const waiting = computed(() => props.items.filter((item) => !item.openedAt && stateOf(item, props.now) !== 'ready'))
 const opened = computed(() => props.items.filter((item) => item.openedAt)
@@ -71,9 +78,19 @@ function back() {
   mode.value = 'list'
 }
 
+function reply(item: Capsule) {
+  if (hasDraft.value || busy.value) return
+  replyingTo.value = item
+  recipient.value = item.recipientUserId == null ? 'BOTH' : item.creatorId === item.recipientUserId ? 'SELF' : 'PARTNER'
+  joint.value = !!item.jointOpening
+  title.value = '回信 · ' + item.title.replace(/^(回信 · )+/, '').slice(0, 190)
+  mode.value = 'write'
+  failure.value = ''
+}
+
 async function close() {
   if (busy.value) return
-  if (title.value || content.value || photos.value.length) {
+  if (hasDraft.value) {
     try {
       await ElMessageBox.confirm('未封存的文字与照片会丢失。', '放弃这封信？', {
         confirmButtonText: '放弃', cancelButtonText: '继续写',
@@ -115,6 +132,7 @@ async function seal() {
       })
     } catch { return }
     const capsule = await sealCapsule({
+      ...(replyingTo.value ? { replyToId: replyingTo.value.id } : {}),
       ...(recipient.value === 'BOTH' && joint.value ? { jointOpening: true } : {}),
       title: title.value.trim(), content: content.value.trim(), recipient: recipient.value, openAt: date.toISOString(),
     }, photos.value)
@@ -124,6 +142,7 @@ async function seal() {
     photos.value = []
     recipient.value = 'SELF'
     joint.value = false
+    replyingTo.value = undefined
     openDate.value = localInputDate(new Date(props.now + 86400000))
     emit('update', capsule)
     detail.value = { capsule }
@@ -176,7 +195,7 @@ watch(() => props.items, (items) => {
       <div class="heading">
         <h2>时间胶囊</h2>
         <button class="gold" type="button" :disabled="busy" @click="mode = 'write'; failure = ''">
-          {{ title || content || photos.length ? '继续写信' : '写一封信' }}
+          {{ hasDraft ? '继续写信' : '写一封信' }}
         </button>
       </div>
       <p v-if="error" role="alert">{{ error }} <button type="button" @click="emit('retry')">重试</button></p>
@@ -198,10 +217,11 @@ watch(() => props.items, (items) => {
     </div>
 
     <form v-else-if="mode === 'write'" @submit.prevent="seal">
-      <h2>写给未来</h2>
+      <h2>{{ replyingTo ? '写一封回信' : '写给未来' }}</h2>
+      <p v-if="replyingTo" class="reference">回复《{{ replyingTo.title }}》 · 收信范围已锁定</p>
       <fieldset :disabled="busy">
-        <legend>收信人</legend>
-        <div class="recipients">
+        <legend>{{ replyingTo ? '寄给' + ({ SELF: '自己', PARTNER: '伴侣', BOTH: '我们' })[recipient] : '收信人' }}</legend>
+        <div v-if="!replyingTo" class="recipients">
           <button type="button" :aria-pressed="recipient === 'SELF'" @click="recipient = 'SELF'">自己</button>
           <button type="button" :aria-pressed="recipient === 'PARTNER'" :disabled="space.memberCount < 2"
             @click="recipient = 'PARTNER'">伴侣</button>
@@ -247,6 +267,10 @@ watch(() => props.items, (items) => {
           <MemoryImage v-for="id in detail.photoIds" :key="id" :file-id="id" alt="随信照片" />
         </div>
         <p v-else>对方已拆封。只有收信人可以阅读。</p>
+        <template v-if="detail?.content">
+          <button v-if="!hasDraft" type="button" class="gold reply" :disabled="busy" @click="reply(selected)">写回信</button>
+          <p v-else>信箱中还有未封存的草稿，请先处理草稿再回信。</p>
+        </template>
       </template>
       <template v-else>
         <p>{{ displayTime(selected.openAt) }} 可开启</p>
@@ -258,6 +282,11 @@ watch(() => props.items, (items) => {
         <button v-else-if="status === 'ready'" type="button" class="gold primary" :disabled="busy"
           @click="read(selected.id, true)">{{ busy ? '开启中…' : selected.jointOpening ? '确认共同拆封' : '拆开这封信' }}</button>
       </template>
+      <nav v-if="related.length" aria-label="往来信件">
+        <button v-for="item in related" :key="item.id" class="reference" type="button" :disabled="busy" @click="read(item.id)">
+          {{ item.id === selected.replyToId ? '查看原信' : '查看回信' }} · {{ item.title }} ›
+        </button>
+      </nav>
     </article>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
   </el-dialog>
@@ -371,6 +400,10 @@ textarea { resize: vertical; }
 .recipients { display: flex; padding: 4px; }
 .recipients button { flex: 1; padding: 8px 4px; color: #a8afc2; border-radius: 9px; }
 .recipients [aria-pressed="true"] { color: #ebce9c; background: #d1a76b24; }
+.reply { margin-top: 20px; }
+.reference { overflow-wrap: anywhere; }
+nav { border-top: 1px solid #e3c38330; padding-top: 12px; margin-top: 18px; }
+nav button { display: block; color: #d4b681; width: 100%; }
 .joint { display: flex; align-items: center; gap: 8px; }
 .joint input { width: 16px; height: 16px; margin: 0; accent-color: #d0a870; }
 .photos input { font-size: 12px; }
