@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import type { MemoryOverview } from '@/types/api'
 import { useSystemStore } from '@/stores/system'
 
 const props = defineProps<{
@@ -9,6 +10,7 @@ const props = defineProps<{
   hasAnniversary: boolean
   daysTogether: number | null
   memoryCount: number | null
+  onThisDay: MemoryOverview['onThisDay']
   nextAnniversaryDays: number | null
   loading: boolean
   error: string
@@ -93,6 +95,16 @@ onMounted(() => {
       </div>
     </div>
 
+    <section v-if="authenticated && onThisDay.length" class="today" aria-label="那年今日">
+      <h3>那年今日</h3>
+      <RouterLink v-for="item in onThisDay" :key="item.id"
+        :to="{ name: 'memories', query: { memory: item.id } }">
+        <time :datetime="item.eventDate">{{ item.eventDate.replaceAll('-', ' · ') }}</time>
+        <strong>{{ item.title }}</strong>
+        <span>重温回忆 →</span>
+      </RouterLink>
+    </section>
+
     <div v-if="error" class="archive-error" role="status">
       <span>{{ error }}</span>
       <button type="button" @click="emit('retry')">重新读取</button>
@@ -108,6 +120,36 @@ onMounted(() => {
 </template>
 
 <style scoped lang="scss">
+.today {
+  margin-top: 32px;
+  padding: 24px clamp(16px, 3vw, 36px);
+  background: linear-gradient(110deg, #c6995110, transparent);
+  border-left: 1px solid #bca37170;
+}
+.today h3 {
+  margin: 0 0 12px;
+  font: 22px 'Songti SC', 'SimSun', serif;
+  letter-spacing: .12em;
+  color: #e6d4b7;
+}
+.today a {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1.5em;
+  padding: 14px 0;
+  color: #b19d7b;
+  text-decoration: none;
+  font-size: 13px;
+}
+.today time { color: #949eb6; font-family: Georgia, serif; }
+.today strong { color: #d5d9e5; font-weight: 400; font-size: 16px; overflow-wrap: anywhere; }
+.today a:hover strong { color: #f5ce85; }
+@media (max-width: 600px) {
+  .today a { grid-template-columns: 1fr auto; gap: 8px; }
+  .today time { grid-column: 1 / -1; }
+}
+
 .archive-section {
   position: relative;
   padding: 108px 0 112px;

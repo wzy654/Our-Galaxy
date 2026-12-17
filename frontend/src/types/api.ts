@@ -75,6 +75,9 @@ export interface MemoryMedia {
 }
 
 export interface Memory {
+  contentVersion: number
+  latitude: number | null
+  longitude: number | null
   id: number
   title: string
   content: string | null
@@ -92,14 +95,25 @@ export interface Memory {
   media: MemoryMedia[]
 }
 
+export interface MemoryStar extends Pick<Memory,
+  'id' | 'title' | 'eventDate' | 'locationName' | 'starType' | 'positionX' | 'positionY' | 'positionZ'> {
+  coverFileId: number | null
+  mediaCount: number
+}
+
+export interface MemoryOverview {
+  count: number
+  onThisDay: Pick<Memory, 'id' | 'title' | 'eventDate'>[]
+}
+
 export interface MemoryInput {
+  contentVersion?: number
+  latitude?: number | null
+  longitude?: number | null
   title: string
   content: string
   eventDate: string
   locationName: string
-  positionX?: number | null
-  positionY?: number | null
-  positionZ?: number | null
   starType: string
   tags: string[]
   mediaFileIds: number[]

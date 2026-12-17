@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { Memory } from '@/types/api'
+import type { MemoryStar } from '@/types/api'
 
 type Disposable = { dispose: () => void }
 
@@ -13,11 +13,14 @@ export interface MemoryGalaxyPosition {
 interface MemoryGalaxyOptions {
   onSelect: (memoryId: number) => void
   onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
-  loadImage: (fileId: number) => Promise<Blob>
+  loadImage: (fileId: number, size: 256 | 512, signal: AbortSignal) => Promise<Blob>
   onReady?: () => void
 }
 
 interface PlanetVisual {
+  fileId: number
+  request?: AbortController
+  retryAfter: number
   memoryId: number
   group: THREE.Group
   disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>
@@ -32,7 +35,7 @@ interface PlanetVisual {
   orbitPhase: number
   spinTime: number
   customPosition: THREE.Vector3 | null
-  positionVersion: number
+  savingPosition: boolean
   currentScale: number
   size: number
 }
@@ -57,7 +60,7 @@ interface PlanetDrag {
 }
 
 export interface MemoryGalaxyHandle {
-  updateMemories: (memories: Memory[]) => void
+  updateMemories: (memories: MemoryStar[]) => void
   setSelected: (memoryId: number | null) => void
   resetView: () => void
   dispose: () => void
@@ -362,7 +365,7 @@ function disposeObject(object: THREE.Object3D) {
 
 export function mountMemoryGalaxy(
   host: HTMLDivElement,
-  initialMemories: Memory[],
+  initialMemories: MemoryStar[],
   options: MemoryGalaxyOptions,
 ): MemoryGalaxyHandle {
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' })
@@ -591,8 +594,8 @@ export function mountMemoryGalaxy(
   selectionSprite.renderOrder = 4
   scene.add(selectionSprite)
 
-  let memories: Memory[] = []
-  let memoryGroup = new THREE.Group()
+  let memories: MemoryStar[] = []
+  const memoryGroup = new THREE.Group()
   let memoryPoints: THREE.Points | null = null
   let memoryLines: THREE.LineSegments | null = null
   let linePairs: Array<[number, number]> = []
@@ -602,10 +605,10 @@ export function mountMemoryGalaxy(
   let activeDrag: PlanetDrag | null = null
   let pointerIsDown = false
   let disposed = false
-  let loadGeneration = 0
+  let loadingPhotos = 0
+  let nextPhotoCheck = 0
   const planetVisuals: PlanetVisual[] = []
   const planetByMemoryId = new Map<number, PlanetVisual>()
-  const planetTextures = new Set<THREE.Texture>()
   let reducedMotion = false
   let animationFrame: number | null = null
   let lastFrameTime = 0
@@ -806,6 +809,7 @@ export function mountMemoryGalaxy(
     updateConstellation()
     updateSelection()
     renderer.render(scene, camera)
+    if (reducedMotion || performance.now() >= nextPhotoCheck) schedulePhotos()
     if (!ready) {
       ready = true
       options.onReady?.()
@@ -862,14 +866,17 @@ export function mountMemoryGalaxy(
     renderFrame()
   }
 
+  function planetSize(memory: MemoryStar) {
+    return 1.45 + Math.min(memory.mediaCount, 4) * 0.12 + hashValue(memory.id + 37) * 0.24
+  }
+
   function createMemoryPlanet(
-    memory: Memory,
+    memory: MemoryStar,
     index: number,
     positions: Float32Array,
     center: THREE.Vector3,
-    generation: number,
   ) {
-    const fileId = memory.media[0]?.fileId
+    const fileId = memory.coverFileId
     if (!fileId) return
 
     const hasCustomPosition = typeof memory.positionX === 'number'
@@ -918,10 +925,12 @@ export function mountMemoryGalaxy(
     group.add(glow, disc)
     memoryGroup.add(group)
 
-    const size = 1.45 + Math.min(memory.media.length, 4) * 0.12 + hashValue(memory.id + 37) * 0.24
+    const size = planetSize(memory)
     disc.scale.setScalar(size)
     glow.scale.set(size * 3.2, size * 3.2, 1)
     const planet: PlanetVisual = {
+      fileId,
+      retryAfter: 0,
       memoryId: memory.id,
       group,
       disc,
@@ -936,60 +945,119 @@ export function mountMemoryGalaxy(
       orbitPhase: phase,
       spinTime: 0,
       customPosition,
-      positionVersion: 0,
+      savingPosition: false,
       currentScale: 1,
       size,
     }
     planetVisuals.push(planet)
     planetByMemoryId.set(memory.id, planet)
-
-    void (async () => {
-      try {
-        const blob = await options.loadImage(fileId)
-        const source = await loadImageSource(blob)
-        try {
-          if (disposed || generation !== loadGeneration) return
-          const texture = createPlanetTexture(source, compact)
-          if (disposed || generation !== loadGeneration) {
-            texture.dispose()
-            return
-          }
-          planetTextures.add(texture)
-          disc.material.map = texture
-          disc.material.opacity = 1
-          disc.material.needsUpdate = true
-          glow.material.opacity = memory.id === hoveredId ? 0.48 : memory.id === selectedId ? 0.34 : 0.22
-        } finally {
-          if ('close' in source && typeof source.close === 'function') source.close()
-        }
-      } catch {}
-    })()
   }
 
-  function rebuildMemories(nextMemories: Memory[]) {
-    loadGeneration += 1
+  function releasePhoto(planet: PlanetVisual) {
+    planet.request?.abort()
+    const material = planet.disc.material
+    material.map?.dispose()
+    material.map = null
+    material.opacity = 0
+    material.needsUpdate = true
+  }
+
+  async function loadPhoto(planet: PlanetVisual) {
+    const request = new AbortController()
+    planet.request = request
+    loadingPhotos++
+    try {
+      const small = compact || planetVisuals.length > 64
+      const blob = await options.loadImage(planet.fileId, small ? 256 : 512, request.signal)
+      if (request.signal.aborted) return
+      const source = await loadImageSource(blob)
+      try {
+        if (request.signal.aborted) return
+        const material = planet.disc.material
+        material.map = createPlanetTexture(source, small)
+        material.opacity = 1
+        material.needsUpdate = true
+      } finally {
+        if ('close' in source && typeof source.close === 'function') source.close()
+      }
+    } catch {
+      // 暂时保留星点，避免网络故障导致每帧重试。
+      planet.retryAfter = performance.now() + 30_000
+    } finally {
+      loadingPhotos--
+      planet.request = undefined
+      if (!disposed && !document.hidden) {
+        if (reducedMotion) renderFrame()
+        else schedulePhotos()
+      }
+    }
+  }
+
+  // 只为视口内的星星加载照片。保留少量视口外纹理，避免轻微转动就重复下载。
+  function schedulePhotos() {
+    const now = performance.now()
+    nextPhotoCheck = now + 300
+    const candidates: PlanetVisual[] = []
+    const outside: PlanetVisual[] = []
+    let resident = 0
+    for (const planet of planetVisuals) {
+      const point = tempPosition.copy(planet.group.position).project(camera)
+      const visible = Math.abs(point.x) < 1.1 && Math.abs(point.y) < 1.1 && Math.abs(point.z) <= 1
+      if (planet.disc.material.map) {
+        resident++
+        if (!visible) outside.push(planet)
+      } else if (!planet.request && planet.retryAfter <= now && (visible || planet.memoryId === selectedId)) {
+        candidates.push(planet)
+      }
+    }
+    const keep = compact ? 48 : 96
+    for (const planet of outside) {
+      if (resident <= keep) break
+      if (planet.memoryId === selectedId) continue
+      releasePhoto(planet)
+      resident--
+    }
+    for (const planet of candidates) {
+      if (loadingPhotos >= 4) break
+      void loadPhoto(planet)
+    }
+  }
+
+  function syncMemories(nextMemories: MemoryStar[]) {
+    if (ready && nextMemories.length === memories.length && nextMemories.every((next, i) => {
+      const prev = memories[i]
+      return next.id === prev.id && next.coverFileId === prev.coverFileId && next.starType === prev.starType
+        && next.mediaCount === prev.mediaCount && next.positionX === prev.positionX
+        && next.positionY === prev.positionY && next.positionZ === prev.positionZ
+    })) {
+      memories = nextMemories
+      return
+    }
+
+    const byId = new Map(nextMemories.map((item) => [item.id, item]))
+    for (const [id, planet] of planetByMemoryId) {
+      if (byId.get(id)?.coverFileId === planet.fileId) continue
+      releasePhoto(planet)
+      memoryGroup.remove(planet.group)
+      disposeObject(planet.group)
+      planetByMemoryId.delete(id)
+    }
     planetVisuals.length = 0
-    planetByMemoryId.clear()
-    hoveredId = null
-    activeDrag = null
-    pointerIsDown = false
-    controls.enabled = true
+    planetVisuals.push(...planetByMemoryId.values())
+    if (hoveredId && !byId.has(hoveredId)) hoveredId = null
+    // 点和连线共用批量缓冲区，照片网格、已解码的纹理与镜头保持不变。
+    for (const mesh of [memoryPoints, memoryLines]) {
+      if (!mesh) continue
+      memoryGroup.remove(mesh)
+      disposeObject(mesh)
+    }
     linePairs = []
     memoryLines = null
-    renderer.domElement.classList.remove('is-hovering', 'is-dragging')
-    controls.autoRotate = !reducedMotion
-    if (rotateTimer !== null) window.clearTimeout(rotateTimer)
-    for (const texture of planetTextures) texture.dispose()
-    planetTextures.clear()
-    scene.remove(memoryGroup)
-    disposeObject(memoryGroup)
-    memoryGroup = new THREE.Group()
-    scene.add(memoryGroup)
-    memories = nextMemories
     memoryPoints = null
     memoryMaterial = null
     selectionSprite.visible = false
-
+    memories = nextMemories
+    nextPhotoCheck = 0
     if (!memories.length) {
       renderFrame()
       return
@@ -1025,7 +1093,7 @@ export function mountMemoryGalaxy(
         positions[offset + 1] = center.y + Math.sin(angle) * radius * 0.74
         positions[offset + 2] = center.z + (hashValue(memory.id + 9) - 0.5) * 9
       }
-      sizes[index] = 5.2 + Math.min(memory.media.length, 5) * 0.85 + hashValue(memory.id + 17) * 2.2
+      sizes[index] = 5.2 + Math.min(memory.mediaCount, 5) * 0.85 + hashValue(memory.id + 17) * 2.2
       phases[index] = hashValue(memory.id + 23) * Math.PI * 2
       const color = STAR_COLORS[memory.starType] || STAR_COLORS.CLASSIC
       colors[offset] = color.r
@@ -1084,7 +1152,20 @@ export function mountMemoryGalaxy(
 
     memories.forEach((memory, index) => {
       const center = CLUSTER_CENTERS[assignments[index].cluster]
-      createMemoryPlanet(memory, index, positions, center, loadGeneration)
+      const existing = planetByMemoryId.get(memory.id)
+      if (!existing) {
+        createMemoryPlanet(memory, index, positions, center)
+        return
+      }
+      existing.size = planetSize(memory)
+      existing.disc.scale.setScalar(existing.size)
+      existing.glow.material.color.copy(STAR_COLORS[memory.starType] || STAR_COLORS.CLASSIC)
+      if (!existing.savingPosition && activeDrag?.memoryId !== memory.id) {
+        const position = new THREE.Vector3().fromArray(positions, index * 3)
+        existing.customPosition = memory.positionX != null ? position : null
+        existing.orbitOffset.copy(position).sub(center)
+        existing.group.position.copy(position)
+      }
     })
 
     setSelected(selectedId)
@@ -1181,7 +1262,7 @@ export function mountMemoryGalaxy(
     const memoryId = pickPlanetId(event)
     if (memoryId === null) return
     const planet = planetByMemoryId.get(memoryId)
-    if (!planet) return
+    if (!planet || planet.savingPosition) return
 
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -1248,7 +1329,7 @@ export function mountMemoryGalaxy(
     if (planet && drag.moved && !cancelled) {
       planet.customPosition = drag.currentPosition.clone()
       planet.group.position.copy(planet.customPosition)
-      const version = ++planet.positionVersion
+      planet.savingPosition = true
       try {
         await options.onMove(drag.memoryId, {
           x: planet.customPosition.x,
@@ -1256,11 +1337,13 @@ export function mountMemoryGalaxy(
           z: planet.customPosition.z,
         })
       } catch {
-        if (!disposed && planet.positionVersion === version) {
+        if (!disposed && planetByMemoryId.get(planet.memoryId) === planet) {
           planet.customPosition = drag.originalPosition
           planet.group.position.copy(drag.originalPosition || drag.startPosition)
           renderFrame()
         }
+      } finally {
+        planet.savingPosition = false
       }
     }
 
@@ -1345,8 +1428,7 @@ export function mountMemoryGalaxy(
     renderer.domElement.removeEventListener('pointerleave', handlePointerLeave)
     renderer.domElement.removeEventListener('pointercancel', handlePointerCancel, true)
     disposeObject(scene)
-    for (const texture of planetTextures) texture.dispose()
-    planetTextures.clear()
+    for (const planet of planetVisuals) releasePhoto(planet)
     for (const texture of textures) texture.dispose()
     textures.clear()
     renderer.dispose()
@@ -1376,11 +1458,11 @@ export function mountMemoryGalaxy(
   })
 
   resize()
-  rebuildMemories(initialMemories)
+  syncMemories(initialMemories)
   if (!reducedMotion) startAnimation()
 
   return {
-    updateMemories: rebuildMemories,
+    updateMemories: syncMemories,
     setSelected,
     resetView,
     dispose,

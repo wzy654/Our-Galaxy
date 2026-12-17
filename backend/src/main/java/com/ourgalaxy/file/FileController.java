@@ -46,6 +46,18 @@ public class FileController {
         return ApiResponse.success(fileService.uploadAvatar(principal.userId(), file));
     }
 
+    @GetMapping("/{id}/thumbnail")
+    public ResponseEntity<Resource> thumbnail(
+            @AuthenticationPrincipal JwtPrincipal principal,
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "256") int size
+    ) {
+        Resource resource = new FileSystemResource(fileService.thumbnail(principal.userId(), id, size));
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG)
+                .header("X-Content-Type-Options", "nosniff")
+                .body(resource);
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<Resource> download(
             @AuthenticationPrincipal JwtPrincipal principal,

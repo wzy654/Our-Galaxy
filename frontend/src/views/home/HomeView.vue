@@ -36,6 +36,7 @@ watch(() => auth.isAuthenticated, () => {
       :has-anniversary="home.hasAnniversary"
       :days-together="home.daysTogether"
       :memory-count="home.memoryCount"
+      :on-this-day="home.onThisDay"
       :next-anniversary-days="home.nextAnniversaryDays"
       :loading="home.loading"
       :error="home.error"

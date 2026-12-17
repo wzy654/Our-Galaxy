@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import MemoryGalaxyScene from '@/components/memories/MemoryGalaxyScene.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { cancelWarp } from '@/utils/warpNavigation'
 import { fetchCurrentSpace } from '@/api/spaces'
-import { deleteMemory, fetchMemories, fetchMemory, updateMemoryPosition } from '@/api/memories'
+import { deleteMemory, fetchStars, fetchMemory, updateMemoryPosition } from '@/api/memories'
 import { useAuthStore } from '@/stores/auth'
-import type { Memory } from '@/types/api'
+import { saveStar } from '@/utils/memoryArchive'
+import type { Memory, MemoryStar } from '@/types/api'
 import type { MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 
+const MemoryTimeline = defineAsyncComponent(() => import('@/components/memories/MemoryTimeline.vue'))
 const MemoryFormDialog = defineAsyncComponent(() => import('@/components/memories/MemoryFormDialog.vue'))
 const MemoryDetailPanel = defineAsyncComponent(() => import('@/components/memories/MemoryDetailPanel.vue'))
 const SpaceSetupDialog = defineAsyncComponent(() => import('@/components/SpaceSetupDialog.vue'))
@@ -17,8 +19,10 @@ const UserProfileDialog = defineAsyncComponent(() => import('@/components/UserPr
 const AiCompanionDialog = defineAsyncComponent(() => import('@/components/AiCompanionDialog.vue'))
 
 const router = useRouter()
+const route = useRoute()
+const timelineOpen = ref(false)
 const auth = useAuthStore()
-const memories = ref<Memory[]>([])
+const memories = ref<MemoryStar[]>([])
 const hasSpace = ref(false)
 const loading = ref(false)
 const error = ref('')
@@ -35,10 +39,6 @@ let requestId = 0
 let detailRequestId = 0
 const positionRequestIds = new Map<number, number>()
 
-const selectedMemory = computed(
-  () => detailMemory.value || memories.value.find((memory) => memory.id === selectedId.value) || null,
-)
-
 async function load(initial = false) {
   const currentRequest = ++requestId
   if (initial) loading.value = true
@@ -47,8 +47,15 @@ async function load(initial = false) {
     const space = await fetchCurrentSpace()
     if (currentRequest !== requestId) return
     hasSpace.value = Boolean(space)
-    memories.value = space ? await fetchMemories() : []
+    const stars = space ? await fetchStars() : []
     if (currentRequest !== requestId) return
+    memories.value = stars
+    if (initial && space && route.query.memory) {
+      const id = Number(route.query.memory)
+      void router.replace({ name: 'memories' })
+      if (stars.some((star) => star.id === id)) void selectMemory(id)
+      else ElMessage.warning('这段回忆已不可用')
+    }
     if (selectedId.value && !memories.value.some((memory) => memory.id === selectedId.value)) {
       closeDetail()
     }
@@ -62,7 +69,7 @@ async function load(initial = false) {
 async function selectMemory(memoryId: number) {
   const currentRequest = ++detailRequestId
   selectedId.value = memoryId
-  detailMemory.value = memories.value.find((memory) => memory.id === memoryId) || null
+  detailMemory.value = null
   detailOpen.value = true
   try {
     const memory = await fetchMemory(memoryId)
@@ -70,6 +77,7 @@ async function selectMemory(memoryId: number) {
     detailMemory.value = memory
   } catch (cause) {
     if (currentRequest === detailRequestId) {
+      closeDetail()
       ElMessage.error(cause instanceof Error ? cause.message : '回忆详情加载失败')
     }
   }
@@ -97,8 +105,8 @@ function openEdit(memory: Memory) {
   formOpen.value = true
 }
 
-async function handleSaved() {
-  await load()
+function handleSaved(memory: Memory) {
+  memories.value = saveStar(memories.value, memory)
 }
 
 async function handleMove(memoryId: number, position: MemoryGalaxyPosition) {
@@ -109,8 +117,12 @@ async function handleMove(memoryId: number, position: MemoryGalaxyPosition) {
   try {
     const updated = await updateMemoryPosition(memoryId, position)
     if (positionRequestIds.get(memoryId) !== currentRequest) return
-    if (detailMemory.value?.id === memoryId) detailMemory.value = updated
-    if (editingMemory.value?.id === memoryId) editingMemory.value = updated
+    const current = memories.value.find((item) => item.id === memoryId)
+    if (current) {
+      current.positionX = updated.positionX
+      current.positionY = updated.positionY
+      current.positionZ = updated.positionZ
+    }
     ElMessage.success('星星位置已保存')
   } catch (cause) {
     if (positionRequestIds.get(memoryId) === currentRequest) {
@@ -139,7 +151,7 @@ async function confirmDelete(memory: Memory) {
     await deleteMemory(memory.id)
     ElMessage.success('回忆已删除')
     if (selectedId.value === memory.id) closeDetail()
-    await load()
+    memories.value = memories.value.filter((item) => item.id !== memory.id)
   } catch (cause) {
     if (cause !== 'cancel' && cause !== 'close') {
       ElMessage.error(cause instanceof Error ? cause.message : '删除失败')
@@ -173,7 +185,16 @@ onBeforeUnmount(() => {
       @select="selectMemory"
     />
 
-    <div v-if="hasSpace && memories.length && !loading && !error" class="galaxy-drag-hint">
+    <button v-if="hasSpace && memories.length && !loading && !error" type="button"
+      class="timeline-control" @click="timelineOpen = true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M5 6v12M10 5h10M10 12h7M10 19h10" />
+        <circle v-for="y in [5, 12, 19]" :key="y" cx="5" :cy="y" r="1.6" fill="currentColor" />
+      </svg>
+      时间线
+    </button>
+
+    <div v-if="hasSpace && memories.some(item => item.coverFileId) && !loading && !error" class="galaxy-drag-hint">
       拖动照片星星，调整它在星图中的位置
     </div>
 
@@ -239,9 +260,10 @@ onBeforeUnmount(() => {
       <span class="ai-orbit-label">AI 伴侣</span>
     </button>
 
+    <MemoryTimeline v-if="timelineOpen" v-model="timelineOpen" :stars="memories" @select="selectMemory" />
     <MemoryDetailPanel
       :model-value="detailOpen"
-      :memory="selectedMemory"
+      :memory="detailMemory"
       @update:model-value="handleDetailVisibility"
       @edit="openEdit"
       @delete="confirmDelete"
@@ -418,6 +440,28 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: #cbb790;
   box-shadow: 0 0 22px rgba(216, 187, 128, 0.3);
+}
+
+.timeline-control {
+  position: absolute;
+  z-index: 3;
+  top: max(22px, env(safe-area-inset-top));
+  left: max(20px, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 18px;
+  background: #080d1acc;
+  border: 1px solid #d8bb8040;
+  border-radius: 24px;
+  font-size: 13px;
+  color: #dac7a5;
+  cursor: pointer;
+}
+.timeline-control svg { width: 16px; height: 16px; }
+.timeline-control:hover { border-color: #d8bb80a8; }
+@media (max-width: 640px) {
+  .memories-universe .galaxy-drag-hint { display: none; }
 }
 
 .galaxy-drag-hint {

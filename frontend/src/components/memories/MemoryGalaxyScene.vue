@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { mountMemoryGalaxy, type MemoryGalaxyHandle, type MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
-import { fetchFileBlob } from '@/api/files'
-import type { Memory } from '@/types/api'
+import { fetchThumbnail } from '@/api/files'
+import type { MemoryStar } from '@/types/api'
 
 const props = defineProps<{
-  memories: Memory[]
+  memories: MemoryStar[]
   selectedId: number | null
   onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
 }>()
@@ -26,11 +26,12 @@ onMounted(() => {
     handle = mountMemoryGalaxy(canvasHost.value, props.memories, {
       onSelect: (memoryId) => emit('select', memoryId),
       onMove: (memoryId, position) => props.onMove(memoryId, position),
-      loadImage: fetchFileBlob,
+      loadImage: fetchThumbnail,
       onReady: () => {
         ready.value = true
       },
     })
+    handle.setSelected(props.selectedId)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '三维星图初始化失败'
   }

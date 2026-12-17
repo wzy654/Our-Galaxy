@@ -13,6 +13,7 @@ import com.ourgalaxy.user.UserMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
@@ -119,7 +120,8 @@ public class SpaceService {
         return toVO(space, membership);
     }
 
-    @Transactional
+    // 等到空间锁后，成员数和邀请码必须读取刚提交的状态。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvitationVO createInvitation(Long userId) {
         CoupleMember currentMembership = findMembership(userId);
         CoupleMember membership = requireMember(userId, currentMembership == null
@@ -186,7 +188,7 @@ public class SpaceService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SpaceVO joinSpace(Long userId, JoinSpaceRequest request) {
         requireActiveUser(userId);
         if (findMembership(userId) != null) {
@@ -194,7 +196,6 @@ public class SpaceService {
         }
 
         String code = request.code().trim().toUpperCase();
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         // 先无锁读出邀请码所属空间，再按「space -> invitation」的固定顺序加锁。
         // 之前这里先锁 invitation 再锁 space，与 createInvitation 的顺序相反，
@@ -210,6 +211,7 @@ public class SpaceService {
         }
 
         CoupleInvitation invitation = invitationMapper.selectByCodeForUpdate(code);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (invitation == null || !PENDING.equals(invitation.getStatus())
                 || !invitation.getExpiresAt().isAfter(now)) {
             // 邀请码确实存在但已过期时，把状态同步为 EXPIRED 再报错。

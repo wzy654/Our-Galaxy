@@ -7,6 +7,7 @@ import java.util.List;
 
 public record MemoryVO(
         Long id,
+        Integer contentVersion,
         String title,
         String content,
         LocalDate eventDate,

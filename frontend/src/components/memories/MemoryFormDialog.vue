@@ -12,7 +12,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [visible: boolean]
-  saved: []
+  saved: [memory: Memory]
 }>()
 
 const submitting = ref(false)
@@ -33,9 +33,6 @@ const form = reactive<MemoryInput>({
   content: '',
   eventDate: today(),
   locationName: '',
-  positionX: null,
-  positionY: null,
-  positionZ: null,
   starType: 'CLASSIC',
   tags: [],
   mediaFileIds: [],
@@ -53,9 +50,9 @@ function populateForm() {
     content: memory?.content || '',
     eventDate: memory?.eventDate || today(),
     locationName: memory?.locationName || '',
-    positionX: memory?.positionX ?? null,
-    positionY: memory?.positionY ?? null,
-    positionZ: memory?.positionZ ?? null,
+    contentVersion: memory?.contentVersion,
+    latitude: memory?.latitude,
+    longitude: memory?.longitude,
     starType: memory?.starType || 'CLASSIC',
     tags: memory ? [...memory.tags] : [],
     mediaFileIds: memory ? memory.media.map((item) => item.fileId) : [],
@@ -137,15 +134,12 @@ async function save() {
 
   submitting.value = true
   try {
-    if (props.memory) {
-      await updateMemory(props.memory.id, { ...form })
-      ElMessage.success('回忆已更新')
-    } else {
-      await createMemory({ ...form })
-      ElMessage.success('新的回忆已点亮')
-    }
+    const saved = props.memory
+      ? await updateMemory(props.memory.id, { ...form })
+      : await createMemory({ ...form })
+    ElMessage.success(props.memory ? '回忆已更新' : '新的回忆已点亮')
     emit('update:modelValue', false)
-    emit('saved')
+    emit('saved', saved)
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : '保存失败')
   } finally {

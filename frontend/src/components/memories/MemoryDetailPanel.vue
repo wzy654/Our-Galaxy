@@ -64,7 +64,7 @@ const starLabels: Record<string, string> = {
 
       <div v-if="memory.media.length > 1" class="detail-media">
         <MemoryImage
-          v-for="media in memory.media"
+          v-for="media in memory.media.slice(1)"
           :key="media.id"
           :file-id="media.fileId"
           :alt="memory.title"
@@ -83,6 +83,7 @@ const starLabels: Record<string, string> = {
         </div>
       </footer>
     </article>
+    <p v-else class="detail-loading" role="status">正在读取回忆…</p>
   </el-drawer>
 </template>
 
@@ -91,6 +92,8 @@ const starLabels: Record<string, string> = {
   padding: 0;
   background: #080b16;
 }
+
+.detail-loading { padding: 32px; color: #c4cada; }
 
 .memory-detail {
   display: flex;

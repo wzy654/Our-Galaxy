@@ -13,10 +13,19 @@ export function uploadAvatar(file: File): Promise<FileInfo> {
   return upload<FileInfo>('/files/avatar', formData)
 }
 
-export async function fetchFileBlob(id: number): Promise<Blob> {
+export function fetchFileBlob(id: number): Promise<Blob> {
+  return fetchImageBlob(`/api/files/${id}`)
+}
+
+export function fetchThumbnail(id: number, size: 256 | 512, signal: AbortSignal): Promise<Blob> {
+  return fetchImageBlob(`/api/files/${id}/thumbnail?size=${size}`, signal)
+}
+
+async function fetchImageBlob(url: string, signal?: AbortSignal): Promise<Blob> {
   const fetchImage = () => {
     const token = getStoredToken()
-    return fetch(`/api/files/${id}`, {
+    return fetch(url, {
+      signal,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
   }

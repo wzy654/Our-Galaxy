@@ -4,6 +4,8 @@ import com.ourgalaxy.common.result.ApiResponse;
 import com.ourgalaxy.common.security.JwtPrincipal;
 import com.ourgalaxy.memory.dto.MemoryPositionRequest;
 import com.ourgalaxy.memory.dto.MemoryRequest;
+import com.ourgalaxy.memory.dto.MemoryOverview;
+import com.ourgalaxy.memory.dto.MemoryStar;
 import com.ourgalaxy.memory.dto.MemoryVO;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -15,8 +17,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -32,6 +36,25 @@ public class MemoryController {
     @GetMapping
     public ApiResponse<List<MemoryVO>> list(@AuthenticationPrincipal JwtPrincipal principal) {
         return ApiResponse.success(memoryService.list(principal.userId()));
+    }
+
+    @GetMapping("/stars")
+    public ApiResponse<List<MemoryStar>> stars(@AuthenticationPrincipal JwtPrincipal principal) {
+        return ApiResponse.success(memoryService.stars(principal.userId()));
+    }
+
+    @GetMapping("/overview")
+    public ApiResponse<MemoryOverview> overview(
+            @AuthenticationPrincipal JwtPrincipal principal, @RequestParam LocalDate date
+    ) {
+        return ApiResponse.success(memoryService.overview(principal.userId(), date));
+    }
+
+    @GetMapping("/search")
+    public ApiResponse<List<Long>> search(
+            @AuthenticationPrincipal JwtPrincipal principal, @RequestParam String keyword
+    ) {
+        return ApiResponse.success(memoryService.search(principal.userId(), keyword));
     }
 
     @GetMapping("/{id}")

@@ -8,11 +8,15 @@ import org.springframework.web.multipart.MultipartFile;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -95,6 +99,61 @@ public class LocalStorageService {
             throw new BusinessException(HttpStatus.NOT_FOUND, "文件不存在");
         }
         return path;
+    }
+
+    // 缓存与原图同目录，历史上传也能按需生成。限制同时解码大图的内存占用。
+    public Path thumbnail(Path original, int size) {
+        if (size != 256 && size != 512) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "缩略图尺寸仅支持 256 或 512");
+        }
+        Path target = original.resolveSibling(original.getFileName() + "." + size + ".png");
+        if (Files.isRegularFile(target)) return target;
+        synchronized (this) {
+            if (Files.isRegularFile(target)) return target;
+            try {
+                BufferedImage source = readCenterSquare(original, size);
+                BufferedImage thumbnail = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                Graphics2D graphics = thumbnail.createGraphics();
+                try {
+                    graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    graphics.drawImage(source, 0, 0, size, size, null);
+                } finally {
+                    graphics.dispose();
+                }
+                Path temp = Files.createTempFile(original.getParent(), "thumb-", ".tmp");
+                try {
+                    ImageIO.write(thumbnail, "png", temp.toFile());
+                    Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    Files.deleteIfExists(temp);
+                }
+                return target;
+            } catch (IOException exception) {
+                throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "无法生成缩略图");
+            }
+        }
+    }
+
+    private BufferedImage readCenterSquare(Path original, int size) throws IOException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(original.toFile())) {
+            if (input == null) throw new IOException("无法打开原图");
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw new IOException("无法解码原图");
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                int side = Math.min(width, height);
+                int step = Math.max(1, side / size);
+                var params = reader.getDefaultReadParam();
+                params.setSourceRegion(new Rectangle((width - side) / 2, (height - side) / 2, side, side));
+                params.setSourceSubsampling(step, step, 0, 0);
+                return reader.read(0, params);
+            } finally {
+                reader.dispose();
+            }
+        }
     }
 
     public void deleteQuietly(String storageKey) {

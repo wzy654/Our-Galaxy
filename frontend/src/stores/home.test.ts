@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { fetchMemories } from '@/api/memories'
+import { fetchOverview } from '@/api/memories'
 import { fetchCurrentSpace } from '@/api/spaces'
 import { useHomeStore } from './home'
 
-vi.mock('@/api/memories', () => ({ fetchMemories: vi.fn() }))
+vi.mock('@/api/memories', () => ({ fetchOverview: vi.fn() }))
 vi.mock('@/api/spaces', () => ({ fetchCurrentSpace: vi.fn() }))
 
-const mockedFetchMemories = vi.mocked(fetchMemories)
+const mockedFetchOverview = vi.mocked(fetchOverview)
 const mockedFetchSpace = vi.mocked(fetchCurrentSpace)
 
 const space = {
@@ -23,19 +23,23 @@ const space = {
 describe('home archive store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    mockedFetchMemories.mockReset()
+    mockedFetchOverview.mockReset()
     mockedFetchSpace.mockReset()
   })
 
   it('loads the real space and counts real memories', async () => {
     mockedFetchSpace.mockResolvedValue(space)
-    mockedFetchMemories.mockResolvedValue([{ id: 1 }, { id: 2 }] as Awaited<ReturnType<typeof fetchMemories>>)
+    const highlight = { id: 1, eventDate: '2020-02-29', title: '海边' }
+    mockedFetchOverview.mockResolvedValue({ count: 2, onThisDay: [highlight] })
 
     const store = useHomeStore()
     await store.load()
 
     expect(store.hasSpace).toBe(true)
     expect(store.memoryCount).toBe(2)
+    expect(store.onThisDay).toEqual([highlight])
+    store.reset()
+    expect(store.onThisDay).toEqual([])
     expect(store.error).toBe('')
   })
 
@@ -47,12 +51,12 @@ describe('home archive store', () => {
 
     expect(store.hasSpace).toBe(false)
     expect(store.memoryCount).toBeNull()
-    expect(mockedFetchMemories).not.toHaveBeenCalled()
+    expect(mockedFetchOverview).not.toHaveBeenCalled()
   })
 
   it('clears archive data when authentication is lost', async () => {
     mockedFetchSpace.mockResolvedValue(space)
-    mockedFetchMemories.mockResolvedValue([])
+    mockedFetchOverview.mockResolvedValue({ count: 0, onThisDay: [] })
 
     const store = useHomeStore()
     await store.load()
@@ -77,7 +81,7 @@ describe('home archive store', () => {
 
     expect(store.space).toBeNull()
     expect(store.loading).toBe(false)
-    expect(mockedFetchMemories).not.toHaveBeenCalled()
+    expect(mockedFetchOverview).not.toHaveBeenCalled()
   })
 
   it('exposes a retryable error without fake archive values', async () => {
@@ -93,7 +97,7 @@ describe('home archive store', () => {
 
   it('keeps a loaded space when only the memory request fails', async () => {
     mockedFetchSpace.mockResolvedValue(space)
-    mockedFetchMemories.mockRejectedValue(new Error('回忆读取失败'))
+    mockedFetchOverview.mockRejectedValue(new Error('回忆读取失败'))
 
     const store = useHomeStore()
     await store.load()

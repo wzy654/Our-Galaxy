@@ -97,6 +97,11 @@ public class FileService {
         return new AuthorizedFile(file, localStorageService.load(file.getStorageKey()));
     }
 
+    public Path thumbnail(Long userId, Long fileId, int size) {
+        AuthorizedFile authorized = getAuthorizedFile(userId, fileId);
+        return localStorageService.thumbnail(authorized.path(), size);
+    }
+
     public FileObject requireFile(Long coupleId, Long fileId) {
         FileObject file = fileMapper.selectOne(Wrappers.<FileObject>lambdaQuery()
                 .eq(FileObject::getId, fileId)

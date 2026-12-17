@@ -17,6 +17,8 @@ public class MemoryEvent extends BaseEntity {
 
     private Long creatorId;
 
+    private Integer contentVersion;
+
     private String title;
 
     private String content;

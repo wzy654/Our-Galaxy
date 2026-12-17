@@ -8,16 +8,17 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
+  const elementPlus = ElementPlusResolver({ importStyle: mode === 'test' ? false : 'css' })
   return {
     plugins: [
       vue(),
       // Element Plus 按需引入：组件与 ElMessage/ElMessageBox 由解析器自动导入并附带样式。
       AutoImport({
-        resolvers: [ElementPlusResolver()],
+        resolvers: [elementPlus],
         dts: 'src/types/auto-imports.d.ts',
       }),
       Components({
-        resolvers: [ElementPlusResolver()],
+        resolvers: [elementPlus],
         dts: 'src/types/components.d.ts',
       }),
     ],

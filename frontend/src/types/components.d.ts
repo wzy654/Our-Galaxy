@@ -25,6 +25,7 @@ declare module 'vue' {
     MemoryFormDialog: typeof import('./../components/memories/MemoryFormDialog.vue')['default']
     MemoryGalaxyScene: typeof import('./../components/memories/MemoryGalaxyScene.vue')['default']
     MemoryImage: typeof import('./../components/MemoryImage.vue')['default']
+    MemoryTimeline: typeof import('./../components/memories/MemoryTimeline.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SpaceSetupDialog: typeof import('./../components/SpaceSetupDialog.vue')['default']

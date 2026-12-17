@@ -7,12 +7,14 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.imageio.ImageIO;
@@ -27,7 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +52,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfEnvironmentVariable(named = "DB_PASSWORD", matches = ".+")
 @Transactional
 class SpaceIsolationIntegrationTest {
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Autowired
     private MockMvc mockMvc;
@@ -88,6 +93,30 @@ class SpaceIsolationIntegrationTest {
         long fileA = readData(uploadResult).path("id").asLong();
 
         long memoryA = createMemory(ownerA, "只属于 A 的回忆", fileA);
+
+        mockMvc.perform(get("/api/memories/stars").header(HttpHeaders.AUTHORIZATION, bearer(partnerA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(memoryA))
+                .andExpect(jsonPath("$.data[0].coverFileId").value(fileA))
+                .andExpect(jsonPath("$.data[0].mediaCount").value(1))
+                .andExpect(jsonPath("$.data[0].content").doesNotExist())
+                .andExpect(jsonPath("$.data[0].media").doesNotExist());
+        for (int size : List.of(256, 512, 256)) {
+            byte[] preview = mockMvc.perform(get("/api/files/{id}/thumbnail", fileA)
+                            .param("size", Integer.toString(size))
+                            .header(HttpHeaders.AUTHORIZATION, bearer(partnerA)))
+                    .andExpect(status().isOk()).andExpect(content().contentType(MediaType.IMAGE_PNG))
+                    .andReturn().getResponse().getContentAsByteArray();
+            BufferedImage thumb = ImageIO.read(new java.io.ByteArrayInputStream(preview));
+            assertEquals(size, thumb.getWidth());
+            assertEquals(size, thumb.getHeight());
+        }
+        mockMvc.perform(get("/api/files/{id}/thumbnail", fileA)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerB)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/files/{id}/thumbnail", fileA).param("size", "4096")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ownerA)))
+                .andExpect(status().isBadRequest());
 
         mockMvc.perform(get("/api/memories/{id}", memoryA)
                         .header(HttpHeaders.AUTHORIZATION, bearer(ownerB)))
@@ -128,7 +157,7 @@ class SpaceIsolationIntegrationTest {
         mockMvc.perform(put("/api/memories/{id}", memoryA)
                         .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(memoryRequest("A 的回忆（已更新）", fileA))))
+                        .content(objectMapper.writeValueAsBytes(memoryRequest("A 的回忆（已更新）", fileA, 1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.media.length()").value(1))
                 .andExpect(jsonPath("$.data.tags.length()").value(2));
@@ -142,7 +171,7 @@ class SpaceIsolationIntegrationTest {
         mockMvc.perform(put("/api/memories/{id}", memoryA)
                         .header(HttpHeaders.AUTHORIZATION, bearer(ownerA))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsBytes(memoryRequest("A 的回忆（已更新）", fileA))))
+                        .content(objectMapper.writeValueAsBytes(memoryRequest("A 的回忆（已更新）", fileA, 3))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.media.length()").value(1))
                 .andExpect(jsonPath("$.data.tags.length()").value(2));
@@ -235,6 +264,52 @@ class SpaceIsolationIntegrationTest {
     }
 
     @Test
+    void shouldOnlyFindVisibleMemoriesAndEarlierAnniversaries() throws Exception {
+        String owner = registerAndLogin("archive");
+        String outsider = registerAndLogin("outside");
+        createSpace(owner, "相册");
+        createSpace(outsider, "其他");
+        createMemory(outsider, "其他空间", null);
+        long id = createMemory(owner, "第一次看海", null);
+        mockMvc.perform(get("/api/memories/stars").header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].mediaCount").value(0))
+                .andExpect(jsonPath("$.data[0].coverFileId").doesNotExist());
+        for (String keyword : List.of("看海", "一段只属于", "地球", "测试", "2026-11")) {
+            mockMvc.perform(get("/api/memories/search").param("keyword", keyword)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0]").value(id));
+        }
+        mockMvc.perform(get("/api/memories/overview").param("date", "2027-11-25")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.onThisDay[0].id").value(id));
+        mockMvc.perform(get("/api/memories/overview").param("date", "invalid")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/memories/search").param("keyword", " ")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isBadRequest());
+        for (String date : List.of("2026-11-25", "2027-11-26", "2025-11-25")) {
+            mockMvc.perform(get("/api/memories/overview").param("date", date)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.onThisDay").isEmpty());
+        }
+        mockMvc.perform(delete("/api/memories/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk());
+        for (String url : List.of("/api/memories/stars", "/api/memories/search?keyword=2026")) {
+            mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+        }
+    }
+
+    @Test
     void shouldPersistGalaxyPositionAndRejectInvalidPosition() throws Exception {
         String owner = registerAndLogin("position-owner");
         createSpace(owner, "位置测试宇宙");
@@ -245,6 +320,7 @@ class SpaceIsolationIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsBytes(Map.of(
+                                "contentVersion", 1,
                                 "title", "改名后的回忆",
                                 "content", "内容保持不变",
                                 "eventDate", "2026-05-20",
@@ -279,6 +355,29 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(jsonPath("$.data.title").value("改名后的回忆"))
                 .andExpect(jsonPath("$.data.content").value("内容保持不变"))
                 .andExpect(jsonPath("$.data.locationName").value("东海岸"));
+
+        Map<String, Object> edit = new HashMap<>(memoryRequestWithoutAssociations("新标题"));
+        edit.put("content", "");
+        edit.put("positionX", 0);
+        edit.put("positionY", 0);
+        edit.put("positionZ", 0);
+        mockMvc.perform(put("/api/memories/{id}", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(edit)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.contentVersion").value(3));
+        mockMvc.perform(put("/api/memories/{id}", memoryId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(memoryRequest("过期草稿", null, 2))))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/memories/{id}", memoryId).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.title").value("新标题"))
+                .andExpect(jsonPath("$.data.positionX").value(12.3456))
+                .andExpect(jsonPath("$.data.content").doesNotExist())
+                .andExpect(jsonPath("$.data.locationName").doesNotExist())
+                .andExpect(jsonPath("$.data.tags").isEmpty());
 
         mockMvc.perform(patch("/api/memories/{id}/position", memoryId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(owner))
@@ -476,6 +575,11 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.anniversaryDate").doesNotExist());
 
+        mockMvc.perform(get("/api/spaces/current").header(HttpHeaders.AUTHORIZATION, bearer(ownerA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.anniversaryDate").doesNotExist())
+                .andExpect(jsonPath("$.data.description").doesNotExist());
+
         // 非成员无法修改他人空间
         mockMvc.perform(put("/api/spaces/{id}", spaceId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(outsider))
@@ -594,64 +698,49 @@ class SpaceIsolationIntegrationTest {
     }
 
     @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void shouldNotDeadlockWhenJoiningAndInvitingConcurrently() throws Exception {
-        // 回归测试：joinSpace 与 createInvitation 曾经以相反顺序加锁
-        // （invitation -> space 与 space -> invitation），并发时会触发 MySQL 死锁。
+        // 两个请求在独立线程中鉴权，测试账号和空间必须已提交。
         for (int round = 0; round < 3; round++) {
-            String owner = registerAndLogin("race-owner-" + round);
-            String joiner = registerAndLogin("race-joiner-" + round);
-
-            createSpace(owner, "并发空间 " + round);
+            String ownerEmail = register("race-owner-" + round);
+            String joinerEmail = register("race-joiner-" + round);
+            String owner = login(ownerEmail).path("token").asText();
+            String joiner = login(joinerEmail).path("token").asText();
+            long spaceId = createSpace(owner, "并发空间 " + round);
             String code = createInvitation(owner);
-
             CountDownLatch start = new CountDownLatch(1);
-            AtomicInteger failures = new AtomicInteger();
             ExecutorService pool = Executors.newFixedThreadPool(2);
-            Future<?> joinTask = pool.submit(() -> {
-                awaitQuietly(start);
-                try {
-                    int status = mockMvc.perform(post("/api/spaces/join")
-                            .header(HttpHeaders.AUTHORIZATION, bearer(joiner))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsBytes(Map.of("code", code))))
-                            .andReturn().getResponse().getStatus();
-                    // 并发下可能是 200（加入成功）或 409（空间已满），但绝不能是 5xx
-                    if (status >= 500) {
-                        failures.incrementAndGet();
-                    }
-                } catch (Exception exception) {
-                    failures.incrementAndGet();
+            try {
+                Future<Long> join = pool.submit(() -> {
+                    start.await();
+                    return joinSpace(joiner, code);
+                });
+                Future<MvcResult> invite = pool.submit(() -> {
+                    start.await();
+                    return mockMvc.perform(post("/api/spaces/invitations")
+                            .header(HttpHeaders.AUTHORIZATION, bearer(owner))).andReturn();
+                });
+                start.countDown();
+                assertEquals(spaceId, join.get(15, TimeUnit.SECONDS));
+                MvcResult result = invite.get(15, TimeUnit.SECONDS);
+                if (result.getResponse().getStatus() == 200) {
+                    assertEquals(code, readData(result).path("code").asText());
+                } else {
+                    assertEquals(409, result.getResponse().getStatus());
                 }
-            });
-            Future<?> inviteTask = pool.submit(() -> {
-                awaitQuietly(start);
-                try {
-                    int status = mockMvc.perform(post("/api/spaces/invitations")
-                            .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
-                            .andReturn().getResponse().getStatus();
-                    if (status >= 500) {
-                        failures.incrementAndGet();
-                    }
-                } catch (Exception exception) {
-                    failures.incrementAndGet();
-                }
-            });
-
-            start.countDown();
-            joinTask.get(30, TimeUnit.SECONDS);
-            inviteTask.get(30, TimeUnit.SECONDS);
-            pool.shutdownNow();
-
-            // 死锁会以 500 形式暴露，这里必须一次都不出现
-            assertEquals(0, failures.get(), "并发加入与生成邀请码不应出现死锁");
-        }
-    }
-
-    private void awaitQuietly(CountDownLatch latch) {
-        try {
-            latch.await();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
+                mockMvc.perform(get("/api/spaces/current").header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.memberCount").value(2));
+                mockMvc.perform(post("/api/spaces/invitations").header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                        .andExpect(status().isConflict());
+            } finally {
+                pool.shutdownNow();
+                pool.awaitTermination(5, TimeUnit.SECONDS);
+                jdbc.update("DELETE FROM couple_invitation WHERE couple_id = ?", spaceId);
+                jdbc.update("DELETE FROM couple_member WHERE couple_id = ?", spaceId);
+                jdbc.update("DELETE FROM couple_space WHERE id = ?", spaceId);
+                jdbc.update("DELETE FROM `user` WHERE email IN (?, ?)", ownerEmail, joinerEmail);
+            }
         }
     }
 
@@ -708,7 +797,12 @@ class SpaceIsolationIntegrationTest {
     }
 
     private Map<String, Object> memoryRequest(String title, Long fileId) {
+        return memoryRequest(title, fileId, 1);
+    }
+
+    private Map<String, Object> memoryRequest(String title, Long fileId, int version) {
         return Map.of(
+                "contentVersion", version,
                 "title", title,
                 "content", "一段只属于两个人的回忆",
                 "eventDate", "2026-11-25",
@@ -721,6 +815,7 @@ class SpaceIsolationIntegrationTest {
 
     private Map<String, Object> memoryRequestWithoutAssociations(String title) {
         return Map.of(
+                "contentVersion", 2,
                 "title", title,
                 "content", "一段只属于两个人的回忆",
                 "eventDate", "2026-11-25",

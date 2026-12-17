@@ -81,9 +81,15 @@ erDiagram
         bigint id PK
         bigint couple_id FK
         bigint creator_id FK
+        int content_version
         varchar title
         text content
         date event_date
+        varchar location_name
+        decimal position_x
+        decimal position_y
+        decimal position_z
+        varchar star_type
         decimal latitude
         decimal longitude
         datetime create_time

@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 public record MemoryRequest(
+        @Positive Integer contentVersion,
         @NotBlank @Size(max = 200) String title,
         @Size(max = 20_000) String content,
         @NotNull LocalDate eventDate,
