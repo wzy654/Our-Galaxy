@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Memory, MemoryStar } from '@/types/api'
+import { coordinateText, parseCoordinates } from './coordinates'
 import { groupByMonth, saveStar } from './memoryArchive'
 
 function memory(id: number, eventDate: string): Memory {
@@ -19,6 +20,22 @@ describe('memory archive', () => {
     expect(after[0]).not.toHaveProperty('content')
     expect(after[0]).not.toHaveProperty('media')
     expect(groupByMonth(after).map((g) => g.items.length)).toEqual([2, 1])
+  })
+
+  it('round trips geographic coordinates including zero and the smallest stored decimal', () => {
+    const geo = { latitude: 0, longitude: -0.0000001 }
+    const star = saveStar([], { ...memory(7, '2025-01-01'), ...geo })[0]
+    expect(coordinateText(star)).toBe('0, -0.0000001')
+    expect(parseCoordinates(coordinateText(star))).toEqual(geo)
+    expect(parseCoordinates(' 90， -180 ')).toEqual({ latitude: 90, longitude: -180 })
+    expect(parseCoordinates('')).toEqual({ latitude: null, longitude: null })
+    expect(coordinateText(saveStar([star], memory(7, '2025-01-01'))[0])).toBe('')
+  })
+
+  it('rejects partial, invalid or out-of-range coordinates', () => {
+    for (const text of ['12', '12,', '12,,30', '91,0', '0,-181', '0.12345678,0', 'NaN, 3']) {
+      expect(parseCoordinates(text)).toBeNull()
+    }
   })
 
   it('moves an edited star across months without duplicating it', () => {

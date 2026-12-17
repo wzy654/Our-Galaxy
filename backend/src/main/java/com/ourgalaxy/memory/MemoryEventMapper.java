@@ -13,7 +13,7 @@ public interface MemoryEventMapper extends BaseMapper<MemoryEvent> {
 
     @Select("""
             SELECT e.id, e.title, e.event_date, e.location_name, e.star_type,
-                   e.position_x, e.position_y, e.position_z,
+                   e.latitude, e.longitude, e.position_x, e.position_y, e.position_z,
                    (SELECT m.file_id FROM memory_media m
                     WHERE m.couple_id=e.couple_id AND m.memory_id=e.id AND m.deleted=0
                     ORDER BY m.sort_order, m.id LIMIT 1) AS cover_file_id,

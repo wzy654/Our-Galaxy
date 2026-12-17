@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { coordinateText, parseCoordinates } from '@/utils/coordinates'
 import MemoryImage from '@/components/MemoryImage.vue'
 import { uploadImage } from '@/api/files'
 import { createMemory, updateMemory } from '@/api/memories'
@@ -20,6 +21,8 @@ const uploading = ref(false)
 const selectedFiles = ref<FileInfo[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
 const tagsText = ref('')
+const coordinates = ref('')
+const point = computed(() => parseCoordinates(coordinates.value))
 
 function today() {
   const date = new Date()
@@ -57,6 +60,7 @@ function populateForm() {
     tags: memory ? [...memory.tags] : [],
     mediaFileIds: memory ? memory.media.map((item) => item.fileId) : [],
   })
+  coordinates.value = coordinateText(form)
   tagsText.value = memory?.tags.join('，') || ''
   selectedFiles.value = memory?.media.map((item) => item.file) || []
 }
@@ -118,6 +122,11 @@ async function save() {
     ElMessage.warning('请选择回忆日期')
     return
   }
+  if (!point.value) {
+    ElMessage.warning('请按纬度、经度顺序填写坐标，或留空')
+    return
+  }
+  Object.assign(form, point.value)
   const tags = tagsText.value
     .split(/[,，\s]+/)
     .map((tag) => tag.trim())
@@ -227,6 +236,11 @@ async function save() {
 
         <el-form-item label="地点">
           <el-input v-model="form.locationName" maxlength="255" placeholder="例如：第一次旅行的海边" />
+        </el-form-item>
+        <el-form-item label="坐标（可选）">
+          <el-input v-model="coordinates" clearable maxlength="64" placeholder="纬度, 经度" />
+          <small v-if="!point" role="alert" class="coordinate-error">纬度 −90 到 90，经度 −180 到 180，用逗号分隔，最多 7 位小数。</small>
+          <small v-else>坐标对空间成员可见。可粘贴十进制度坐标，清空即可移除。</small>
         </el-form-item>
       </section>
 
@@ -450,6 +464,8 @@ async function save() {
     radial-gradient(circle at 100% 35%, rgba(55, 69, 116, 0.08), transparent 34%),
     #0a0e1a;
 }
+
+.memory-form .coordinate-error { color: #ffadab; }
 
 .form-section + .form-section {
   margin-top: 25px;

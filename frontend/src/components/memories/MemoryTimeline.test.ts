@@ -7,7 +7,7 @@ vi.mock('@/api/memories', () => ({ searchMemories: vi.fn() }))
 
 const stars = ['2025-02-22', '2024-01-11'].map((eventDate, index) => ({
   id: index + 1, eventDate, title: ['海边', '山顶'][index], starType: 'CLASSIC',
-  coverFileId: null, locationName: null, mediaCount: 0,
+  coverFileId: null, locationName: null, latitude: null, longitude: null, mediaCount: 0,
 }))
 
 afterEach(() => {

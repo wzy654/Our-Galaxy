@@ -96,7 +96,7 @@ export interface Memory {
 }
 
 export interface MemoryStar extends Pick<Memory,
-  'id' | 'title' | 'eventDate' | 'locationName' | 'starType' | 'positionX' | 'positionY' | 'positionZ'> {
+  'id' | 'title' | 'eventDate' | 'locationName' | 'latitude' | 'longitude' | 'starType' | 'positionX' | 'positionY' | 'positionZ'> {
   coverFileId: number | null
   mediaCount: number
 }

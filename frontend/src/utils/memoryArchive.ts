@@ -1,9 +1,9 @@
 import type { Memory, MemoryStar } from '@/types/api'
 
 export function saveStar(stars: MemoryStar[], memory: Memory): MemoryStar[] {
-  const { id, title, eventDate, locationName, starType, positionX, positionY, positionZ, media } = memory
+  const { id, title, eventDate, locationName, latitude, longitude, starType, positionX, positionY, positionZ, media } = memory
   const star: MemoryStar = {
-    id, title, eventDate, locationName, starType, positionX, positionY, positionZ,
+    id, title, eventDate, locationName, latitude, longitude, starType, positionX, positionY, positionZ,
     coverFileId: media[0]?.fileId ?? null,
     mediaCount: media.length,
   }

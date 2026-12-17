@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { coordinateText } from '@/utils/coordinates'
 import { computed } from 'vue'
 import MemoryImage from '@/components/MemoryImage.vue'
 import type { Memory } from '@/types/api'
@@ -57,7 +58,7 @@ const starLabels: Record<string, string> = {
       <div class="detail-heading">
         <p class="detail-date">{{ memory.eventDate }} · {{ starLabels[memory.starType] || '记忆星光' }}</p>
         <h2>{{ memory.title }}</h2>
-        <p class="detail-location">{{ memory.locationName || '某个值得纪念的地方' }}</p>
+        <p class="detail-location">{{ [memory.locationName, coordinateText(memory)].filter(Boolean).join(' · ') || '某个值得纪念的地方' }}</p>
       </div>
 
       <p class="detail-content">{{ memory.content || '这一刻，无需太多文字。' }}</p>

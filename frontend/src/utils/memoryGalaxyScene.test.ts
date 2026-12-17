@@ -37,7 +37,7 @@ it('limits in-flight thumbnails and reuses photos when stars change', async () =
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('createImageBitmap', async () => ({ width: 256, height: 256, close() {} }))
   const stars = Array.from({ length: 300 }, (_, id) => ({
-    id: id + 1, title: '海', eventDate: '2025-04-05', locationName: null, starType: 'CLASSIC',
+    id: id + 1, title: '海', eventDate: '2025-04-05', locationName: null, latitude: null, longitude: null, starType: 'CLASSIC',
     coverFileId: id + 10, mediaCount: 1, positionX: id < 6 ? id : 24, positionY: 0, positionZ: 0,
   }))
   const loadImage = vi.fn(async (_file: number, _size: number, _signal: AbortSignal) => new Blob())

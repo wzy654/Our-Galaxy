@@ -1047,6 +1047,39 @@ class SpaceIsolationIntegrationTest {
         return readData(result).path("id").asLong();
     }
 
+    @Test
+    void exposesOnlyOwnSpaceGeographyAndAllowsClearingCoordinates() throws Exception {
+        String owner = registerAndLogin("trip-owner");
+        String other = registerAndLogin("trip-other");
+        createSpace(owner, "旅行");
+        createSpace(other, "另一个空间");
+        Map<String, Object> request = new HashMap<>(memoryRequest("出发", null));
+        request.put("latitude", 0);
+        mockMvc.perform(post("/api/memories").header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().isBadRequest());
+        request.put("longitude", 181);
+        mockMvc.perform(post("/api/memories").header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().isBadRequest());
+        request.put("longitude", -179.1234567);
+        long id = readData(mockMvc.perform(post("/api/memories").header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().isOk()).andReturn()).path("id").asLong();
+        mockMvc.perform(get("/api/memories/stars").header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].latitude").value(0.0))
+                .andExpect(jsonPath("$.data[0].longitude").value(-179.1234567))
+                .andExpect(jsonPath("$.data[0].content").doesNotExist());
+        mockMvc.perform(get("/api/memories/stars").header(HttpHeaders.AUTHORIZATION, bearer(other)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(put("/api/memories/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(memoryRequest("出发", null))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/memories/stars").header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data[0].id").value(id))
+                .andExpect(jsonPath("$.data[0].latitude").isEmpty()).andExpect(jsonPath("$.data[0].longitude").isEmpty());
+    }
+
     private long createMemory(String token, String title, Long fileId) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/memories")
                         .header(HttpHeaders.AUTHORIZATION, bearer(token))
