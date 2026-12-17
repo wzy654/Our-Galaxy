@@ -361,3 +361,21 @@ npm run build
 时间胶囊已支持封存、到期拆封、共同拆封、重读、回信和保存为共同回忆。
 
 足迹地图已支持旅行轨迹，地点聚合、年度报告与未来模拟器尚未实现。
+## 本机联调示例数据
+
+`scripts/seed-demo.py` 可通过本机后端接口创建示例空间、伴侣账号、12 段带坐标和原创插画的回忆，以及 6 封时间胶囊。插画和城市附近的示意坐标仅供联调。脚本只连接 `127.0.0.1:8080`，不会随应用启动自动执行。
+
+先安装 Python 的 Pillow，再运行默认预览
+
+```powershell
+python -m pip install Pillow
+python -X utf8 scripts/seed-demo.py
+```
+
+确认要写入本机数据库时，设置 `DEMO_EMAIL`、`DEMO_PASSWORD`、`DEMO_PARTNER_EMAIL` 和 `DEMO_PARTNER_PASSWORD` 环境变量，再执行
+
+```powershell
+python -X utf8 scripts/seed-demo.py --apply
+```
+
+主账号需先注册。伴侣账号不存在时会注册并加入示例空间。已有其他空间的主账号会被拒绝写入，同名回忆会跳过。运行后请清除密码环境变量，切勿将凭据提交到仓库。生成的插画保存在 Git 忽略的 `.local/seed-scenes`。
