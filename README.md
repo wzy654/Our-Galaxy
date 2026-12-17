@@ -4,7 +4,7 @@
 
 当前已完成 **账号、空间与共同回忆 MVP**，并在其上落地了刷新令牌体系、三维星图坐标持久化、回忆时间线、那年今日和 AI 虚拟伴侣。电影感宇宙首页、穿梭过渡和沉浸式三维回忆星海是前端的主线体验；空间创建、加入、邀请、个人资料和 AI 对话都收进轻量弹窗，不打断沉浸感。
 
-前后端连接真实 MySQL 8 与 Redis，支持注册登录、访问令牌自动续期与轮换、退出即失效、情侣空间邀请、回忆 CRUD、标签、受控图片上传、回忆图片拖拽定位、个人昵称与头像管理，以及带长期记忆档案的 AI 伴侣对话。AI 伴侣每轮对话都会读取当前空间的真实回忆作为上下文，可以自然地引用你们一起经历过的事，而不是凭空编造。时间胶囊、地点地图、年度报告与未来模拟器尚未实现。
+前后端连接真实 MySQL 8 与 Redis，支持注册登录、访问令牌自动续期与轮换、退出即失效、情侣空间邀请、回忆 CRUD、标签、受控图片上传、回忆图片拖拽定位、个人昵称与头像管理，以及带长期记忆档案的 AI 伴侣对话。AI 伴侣每轮对话都会读取当前空间的真实回忆作为上下文，可以自然地引用你们一起经历过的事，而不是凭空编造。你还可以在回忆星图里封存一封带照片的信，等到约定的时间再拆开。
 
 ## 技术架构
 
@@ -25,6 +25,7 @@ Our Galaxy/
 │   ├── src/main/java/com/ourgalaxy/
 │   │   ├── ai/                 # AI 伴侣：档案、版本、对话、模型客户端
 │   │   ├── auth/               # 注册、登录、刷新、退出、JWT 与限流
+│   │   ├── capsule/            # 时间胶囊、信箱与拆封权限
 │   │   ├── common/             # 安全配置、统一响应、异常与实体基类
 │   │   ├── file/               # 上传、图片校验、鉴权下载
 │   │   ├── memory/             # 回忆、图片关联、标签、星图坐标与 AI 摘要
@@ -47,7 +48,7 @@ Our Galaxy/
 │   │   ├── api/                # Axios 与业务 API
 │   │   ├── types/               # 接口类型与自动生成的组件声明
 │   │   ├── assets/styles/      # 设计 Token 与全局样式
-│   │   ├── components/         # 页头、鉴权图片、空间/资料/AI 弹窗
+│   │   ├── components/         # 页头、鉴权图片、空间/资料/AI/时间胶囊弹窗
 │   │   ├── components/cosmic/  # 宇宙背景与穿梭过渡
 │   │   ├── components/memories/# 回忆表单、详情与三维星图场景
 │   │   ├── router/             # 路由与认证守卫
@@ -176,7 +177,7 @@ mvn -q test package
 
 注意：本机 `mvnw` 缺少 Wrapper jar 且无法写入本地仓库，请直接使用系统 `mvn`。其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
 
-应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V6_...sql` 等版本文件。
+应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V7__...sql` 等版本文件。
 
 ### 2. 启动前端
 
@@ -222,6 +223,8 @@ docker compose logs -f backend
 - `GET /api/files/{id}/thumbnail?size=256`（支持 256 和 512，默认 256）
 - `GET/PUT/DELETE /api/memories/{id}`
 - `PATCH /api/memories/{id}/position`
+- `GET /api/capsules`（信封列表及服务器时间）、`POST /api/capsules`（创建并封存）
+- `GET /api/capsules/{id}`（信封或已拆信件）、`POST /api/capsules/{id}/open`（到期拆封）
 - `POST /api/files`、`POST /api/files/avatar`、`GET /api/files/{id}`
 - `PUT /api/users/me`
 - `GET /api/ai/companion`、`POST /api/ai/conversation/messages`（`GET` 返回 `sharedMemoryCount`）
@@ -251,6 +254,20 @@ docker compose logs -f backend
 - 星图左上角的「时间线」按年月倒序展示回忆，可按年份筛选，或搜索标题、正文、标签、地点和日期。日期格式为 `YYYY-MM-DD`，可输入部分日期。时间线每批展示 50 条。
 - 星图和时间线共用摘要列表。视口内的照片按需加载，同时最多请求 4 张。缩略图经原图权限校验后按需生成，在原图旁缓存为方形 PNG。新增、修改和删除时复用未变更的照片与镜头，打开详情才加载原图。
 - **升级时同步部署前后端。** Flyway V5 为已有回忆设置初始版本 1。调用 `PUT /api/memories/{id}` 需要携带详情返回的 `contentVersion`，缺少时返回 400，版本过期时返回 409。发生冲突时表单保留草稿，请先复制内容，再重新打开最新版本。编辑正文不会改变星图位置，拖动只使用独立的坐标接口。
+
+## 时间胶囊
+
+从首页的时间胶囊入口或回忆星图打开信箱，选择「写一封信」。选择收信人、填写标题与正文、设置本地开启时间，确认后立即封存，无法修改或撤回。标题在信封上可见，私密信息请写在正文里。
+
+| 收信人 | 谁能看信封 | 到期后谁能拆封和阅读 |
+| --- | --- | --- |
+| 自己 `SELF` | 仅本人 | 仅本人 |
+| 伴侣 `PARTNER` | 寄信人和收信人 | 仅收信人，寄信时伴侣须已加入空间 |
+| 我们 `BOTH` | 当前空间成员 | 任一成员可拆封，双方可重读，之后加入的伴侣也可阅读 |
+
+- 星图中的胶囊星可点击，信箱显示倒计时。首页提示可拆封数量和下次开启时间。提醒仅在站内显示。
+- 后端按 UTC 判断是否到期。提前拆封返回 409。到期后仍需主动拆封，首次开启人和时间只记录一次。拆封前无法通过详情、原图或缩略图接口读取信件内容。胶囊采用服务端访问控制，正文在数据库中明文保存，不自动加入 AI 对话上下文。
+- 创建时提交 JSON，包含 `title`（最多 200 字符）、`content`（最多 20,000 字符）、`recipient` 和 `openAt`（ISO 8601 时间，含时区）。附照片时使用 `multipart/form-data`，将 JSON 放在 `letter` 部分，照片使用重复的 `photos` 字段，最多 3 张，合计不超过 10 MB。
 
 ## 空间隔离与文件安全
 
@@ -304,8 +321,8 @@ npm run build
 
 ### 验收记录（2026-12-17）
 
-- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V5 迁移，36 个后端测试通过。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
-- 前端 29 个测试通过，类型检查和生产构建通过。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
+- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V6 迁移，38 个后端测试通过。时间胶囊测试覆盖提前拆封、到期未拆、重复拆封、收信权限、跨空间访问和附件鉴权。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
+- 前端 35 个测试通过，类型检查和生产构建通过。胶囊测试覆盖倒计时、封存、主动拆封、跨设备刷新失败后的恢复和星球点击。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
 
 ### 历史验收记录（2026-12-07）
 
@@ -319,7 +336,7 @@ npm run build
 ## 数据库迁移
 
 - 迁移目录：`backend/src/main/resources/db/migration`
-- 当前版本：`V5__memory_content_version.sql`
+- 当前版本：`V6__capsule_photos.sql`
 - 共 17 张表：`user`、`couple_space`、`couple_member`、`couple_invitation`、`memory_event`、`file_object`、`memory_media`、`memory_tag`、`capsule`、`ai_record`、`ai_profile`、`ai_profile_revision`、`ai_conversation`、`ai_message`、`place_memory`、`place_media`、`annual_report`
 - 所有空间业务表包含 `couple_id`；个人头像文件是例外，`file_object.couple_id` 允许为 `NULL`，通过 `purpose` 和 `uploader_id` 限制所有权。
 - `DATETIME(6)` 统一为 UTC，`DATE` 表示不带时区的日历日期
@@ -327,13 +344,6 @@ npm run build
 
 ## 当前边界与下一阶段
 
-尚未实现：时间胶囊、地点地图（Love Map）、年度报告与未来模拟器。
+时间胶囊已支持封存、到期拆封和重读。后续可加入双人确认开启、回信，以及由收信人主动选择将信件保存为共同回忆的功能。
 
-下一步实现时间胶囊：
-
-1. 信件创建、列表与详情
-2. 后端强制隐藏未到期正文，不能只依赖前端隐藏
-3. 到期开启、开启记录和空间隔离
-4. 未开启正文的跨空间与直接接口访问测试
-
-后续阶段再依次接入 Love Map、Annual Report 和 Future Simulator。
+地点地图（Love Map）、年度报告与未来模拟器尚未实现。

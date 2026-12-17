@@ -1,0 +1,48 @@
+import { get, post } from './http'
+
+export type Recipient = 'SELF' | 'PARTNER' | 'BOTH'
+
+export interface Capsule {
+  id: number
+  creatorId: number
+  recipientUserId: number | null
+  recipient: boolean
+  title: string
+  createdAt: string
+  openAt: string
+  openedAt: string | null
+  openedById: number | null
+}
+
+export interface Letter {
+  title: string
+  content: string
+  recipient: Recipient
+  openAt: string
+}
+
+export interface CapsuleDetail {
+  capsule: Capsule
+  content?: string
+  photoIds?: number[]
+}
+
+export function fetchMailbox() {
+  return get<{ serverTime: string; items: Capsule[] }>('/capsules')
+}
+
+export function fetchCapsule(id: number) {
+  return get<CapsuleDetail>(`/capsules/${id}`)
+}
+
+export function openCapsule(id: number) {
+  return post<CapsuleDetail>(`/capsules/${id}/open`)
+}
+
+export function sealCapsule(letter: Letter, photos: File[]) {
+  if (!photos.length) return post<Capsule>('/capsules', letter)
+  const data = new FormData()
+  data.append('letter', new Blob([JSON.stringify(letter)], { type: 'application/json' }))
+  for (const file of photos) data.append('photos', file)
+  return post<Capsule>('/capsules', data, { timeout: 60_000 })
+}

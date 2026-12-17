@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import { displayTime, useMailbox } from '@/utils/capsules'
 import type { MemoryOverview } from '@/types/api'
 import { useSystemStore } from '@/stores/system'
 
 const props = defineProps<{
   authenticated: boolean
   spaceName: string | null
+  spaceId?: number
   hasSpace: boolean
   hasAnniversary: boolean
   daysTogether: number | null
@@ -20,6 +22,7 @@ const emit = defineEmits<{
   retry: []
 }>()
 
+const { loaded, readyCount, next, error: mailboxError } = useMailbox(() => props.authenticated ? props.spaceId : undefined)
 const system = useSystemStore()
 const isDev = import.meta.env.DEV
 
@@ -78,10 +81,16 @@ onMounted(() => {
       <div class="archive-stat">
         <span class="stat-number">03</span>
         <div class="stat-value">
-          <strong>—</strong>
+          <strong>{{ loaded ? readyCount : '—' }}</strong>
+          <span v-if="loaded">封</span>
         </div>
-        <h3>解锁胶囊 <small>即将开放</small></h3>
-        <p>写给未来的心意</p>
+        <h3>等待拆封</h3>
+        <p v-if="hasSpace">
+          <RouterLink class="mail-link" :to="{ name: 'memories', query: { capsules: 'inbox' } }">
+            {{ readyCount ? '去拆信' : mailboxError ? '打开信箱' : next ? displayTime(next.openAt) + ' 可开启' : '写给未来' }} →
+          </RouterLink>
+        </p>
+        <p v-else>{{ note('先创建或加入空间') }}</p>
       </div>
 
       <div class="archive-stat">
@@ -263,15 +272,8 @@ h2 {
   letter-spacing: 0.08em;
 }
 
-.archive-stat h3 small {
-  padding: 3px 6px;
-  border: 1px solid rgba(216, 187, 128, 0.14);
-  border-radius: 3px;
-  color: #80745e;
-  font-size: 8px;
-  font-weight: 400;
-  letter-spacing: 0.04em;
-}
+.mail-link { color: #c2a879; font-size: 12px; text-decoration: none; }
+.mail-link:hover { color: #f2d99f; }
 
 .archive-stat p {
   margin: 9px 0 0;

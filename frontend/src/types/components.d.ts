@@ -10,6 +10,7 @@ declare module 'vue' {
     AiCompanionDialog: typeof import('./../components/AiCompanionDialog.vue')['default']
     AppHeader: typeof import('./../components/AppHeader.vue')['default']
     ArchiveSection: typeof import('./../components/home/ArchiveSection.vue')['default']
+    CapsuleDialog: typeof import('./../components/CapsuleDialog.vue')['default']
     CosmicBackdrop: typeof import('./../components/cosmic/CosmicBackdrop.vue')['default']
     ElButton: typeof import('element-plus/es')['ElButton']
     ElDatePicker: typeof import('element-plus/es')['ElDatePicker']

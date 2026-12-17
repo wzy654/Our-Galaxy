@@ -16,6 +16,8 @@ public class FileObject extends BaseEntity {
 
     private String purpose;
 
+    private Long capsuleId;
+
     private String storageProvider;
 
     private String bucket;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MemoryGalaxyScene from '@/components/memories/MemoryGalaxyScene.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -8,9 +8,11 @@ import { fetchCurrentSpace } from '@/api/spaces'
 import { deleteMemory, fetchStars, fetchMemory, updateMemoryPosition } from '@/api/memories'
 import { useAuthStore } from '@/stores/auth'
 import { saveStar } from '@/utils/memoryArchive'
-import type { Memory, MemoryStar } from '@/types/api'
+import { useMailbox } from '@/utils/capsules'
+import type { CoupleSpace, Memory, MemoryStar } from '@/types/api'
 import type { MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 
+const CapsuleDialog = defineAsyncComponent(() => import('@/components/CapsuleDialog.vue'))
 const MemoryTimeline = defineAsyncComponent(() => import('@/components/memories/MemoryTimeline.vue'))
 const MemoryFormDialog = defineAsyncComponent(() => import('@/components/memories/MemoryFormDialog.vue'))
 const MemoryDetailPanel = defineAsyncComponent(() => import('@/components/memories/MemoryDetailPanel.vue'))
@@ -23,7 +25,19 @@ const route = useRoute()
 const timelineOpen = ref(false)
 const auth = useAuthStore()
 const memories = ref<MemoryStar[]>([])
-const hasSpace = ref(false)
+const currentSpace = ref<CoupleSpace | null>(null)
+const hasSpace = computed(() => Boolean(currentSpace.value))
+const mailboxOpen = ref(false)
+const capsuleId = ref<number | null>(null)
+const { items, stars: capsuleStars, readyCount, now, loaded, error: mailboxError, update, refresh } =
+  useMailbox(() => currentSpace.value?.id)
+
+function showMailbox(id: number | null = null) {
+  capsuleId.value = id
+  mailboxOpen.value = true
+  void refresh()
+}
+
 const loading = ref(false)
 const error = ref('')
 const selectedId = ref<number | null>(null)
@@ -46,11 +60,14 @@ async function load(initial = false) {
   try {
     const space = await fetchCurrentSpace()
     if (currentRequest !== requestId) return
-    hasSpace.value = Boolean(space)
+    currentSpace.value = space
     const stars = space ? await fetchStars() : []
     if (currentRequest !== requestId) return
     memories.value = stars
-    if (initial && space && route.query.memory) {
+    if (initial && space && route.query.capsules === 'inbox') {
+      void router.replace({ name: 'memories' })
+      showMailbox()
+    } else if (initial && space && route.query.memory) {
       const id = Number(route.query.memory)
       void router.replace({ name: 'memories' })
       if (stars.some((star) => star.id === id)) void selectMemory(id)
@@ -180,10 +197,22 @@ onBeforeUnmount(() => {
       v-if="hasSpace && !loading && !error"
       ref="sceneRef"
       :memories="memories"
+      :capsules="capsuleStars"
+      @capsule="showMailbox"
       :selected-id="selectedId"
       :on-move="handleMove"
       @select="selectMemory"
     />
+
+    <button v-if="hasSpace && !loading && !error" type="button" class="timeline-control mailbox-control"
+      @click="showMailbox()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="12" cy="12" r="6.5" />
+        <ellipse cx="12" cy="12" rx="11" ry="3.4" transform="rotate(-26 12 12)" />
+      </svg>
+      时间胶囊
+      <span v-if="readyCount" :aria-label="readyCount + ' 封待开启'">{{ readyCount }}</span>
+    </button>
 
     <button v-if="hasSpace && memories.length && !loading && !error" type="button"
       class="timeline-control" @click="timelineOpen = true">
@@ -214,7 +243,7 @@ onBeforeUnmount(() => {
       <button type="button" @click="spaceDialogOpen = true">开始</button>
     </div>
 
-    <div v-else-if="!memories.length" class="empty-universe">
+    <div v-else-if="!memories.length && !items.length" class="empty-universe">
       <span class="empty-orbit" aria-hidden="true"><i /></span>
       <p>这里还很安静</p>
       <button type="button" @click="openCreate">点亮第一段回忆</button>
@@ -238,7 +267,7 @@ onBeforeUnmount(() => {
           <path d="M12 5V19M5 12H19" />
         </svg>
       </button>
-      <button v-if="hasSpace && memories.length" type="button" aria-label="重置星图视角" title="重置视角" @click="sceneRef?.resetView()">
+      <button v-if="hasSpace && (memories.length || items.length)" type="button" aria-label="重置星图视角" title="重置视角" @click="sceneRef?.resetView()">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="12" cy="12" r="6" />
           <circle cx="12" cy="12" r="1.5" />
@@ -260,6 +289,18 @@ onBeforeUnmount(() => {
       <span class="ai-orbit-label">AI 伴侣</span>
     </button>
 
+    <CapsuleDialog
+      v-if="mailboxOpen && currentSpace"
+      :space="currentSpace"
+      :items="items"
+      :now="now"
+      :initial-id="capsuleId"
+      :error="mailboxError"
+      :loaded="loaded"
+      @close="mailboxOpen = false"
+      @retry="refresh"
+      @update="update"
+    />
     <MemoryTimeline v-if="timelineOpen" v-model="timelineOpen" :stars="memories" @select="selectMemory" />
     <MemoryDetailPanel
       :model-value="detailOpen"
@@ -457,6 +498,18 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: #dac7a5;
   cursor: pointer;
+}
+.mailbox-control {
+  left: auto;
+  right: max(20px, env(safe-area-inset-right));
+}
+.mailbox-control span {
+  min-width: 17px;
+  padding: 2px 4px;
+  border-radius: 20px;
+  background: #e8ca8d;
+  color: #251800;
+  font-size: 11px;
 }
 .timeline-control svg { width: 16px; height: 16px; }
 .timeline-control:hover { border-color: #d8bb80a8; }

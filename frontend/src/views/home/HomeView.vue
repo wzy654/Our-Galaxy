@@ -33,6 +33,7 @@ watch(() => auth.isAuthenticated, () => {
       :authenticated="auth.isAuthenticated"
       :space-name="home.space?.name ?? null"
       :has-space="home.hasSpace"
+      :space-id="home.space?.id"
       :has-anniversary="home.hasAnniversary"
       :days-together="home.daysTogether"
       :memory-count="home.memoryCount"

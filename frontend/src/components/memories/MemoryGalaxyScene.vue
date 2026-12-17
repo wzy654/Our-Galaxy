@@ -2,16 +2,19 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { mountMemoryGalaxy, type MemoryGalaxyHandle, type MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 import { fetchThumbnail } from '@/api/files'
+import type { CapsuleStar } from '@/utils/capsules'
 import type { MemoryStar } from '@/types/api'
 
 const props = defineProps<{
   memories: MemoryStar[]
+  capsules: CapsuleStar[]
   selectedId: number | null
   onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
 }>()
 
 const emit = defineEmits<{
   select: [memoryId: number]
+  capsule: [id: number]
 }>()
 
 const sceneHost = ref<HTMLDivElement>()
@@ -26,16 +29,20 @@ onMounted(() => {
     handle = mountMemoryGalaxy(canvasHost.value, props.memories, {
       onSelect: (memoryId) => emit('select', memoryId),
       onMove: (memoryId, position) => props.onMove(memoryId, position),
+      onCapsule: (id) => emit('capsule', id),
       loadImage: fetchThumbnail,
       onReady: () => {
         ready.value = true
       },
     })
+    handle.updateCapsules(props.capsules)
     handle.setSelected(props.selectedId)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '三维星图初始化失败'
   }
 })
+
+watch(() => props.capsules, (items) => handle?.updateCapsules(items))
 
 watch(
   () => props.memories,

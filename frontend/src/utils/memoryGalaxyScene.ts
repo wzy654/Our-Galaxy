@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { createCapsuleOrbit } from './capsuleOrbit'
+import type { CapsuleStar } from './capsules'
 import type { MemoryStar } from '@/types/api'
 
 type Disposable = { dispose: () => void }
@@ -12,6 +14,7 @@ export interface MemoryGalaxyPosition {
 
 interface MemoryGalaxyOptions {
   onSelect: (memoryId: number) => void
+  onCapsule?: (id: number) => void
   onMove: (memoryId: number, position: MemoryGalaxyPosition) => Promise<void>
   loadImage: (fileId: number, size: 256 | 512, signal: AbortSignal) => Promise<Blob>
   onReady?: () => void
@@ -61,6 +64,7 @@ interface PlanetDrag {
 
 export interface MemoryGalaxyHandle {
   updateMemories: (memories: MemoryStar[]) => void
+  updateCapsules: (items: CapsuleStar[]) => void
   setSelected: (memoryId: number | null) => void
   resetView: () => void
   dispose: () => void
@@ -392,6 +396,7 @@ export function mountMemoryGalaxy(
 
   const textures = new Set<Disposable>()
   const glowTexture = createGlowTexture()
+  const capsules = createCapsuleOrbit(scene, glowTexture)
   const ringTexture = createRingTexture()
   const meteorTexture = createMeteorTexture()
   const nebulaTextures = [
@@ -765,6 +770,7 @@ export function mountMemoryGalaxy(
     if (disposed || document.hidden) return
     const frameDelta = reducedMotion ? 0 : delta
     updateAtmosphere(frameDelta)
+    capsules.animate(camera, elapsed, frameDelta, reducedMotion)
     if (memoryMaterial) memoryMaterial.uniforms.uTime.value = elapsed
     for (const planet of planetVisuals) {
       const isHovered = planet.memoryId === hoveredId
@@ -1220,11 +1226,13 @@ export function mountMemoryGalaxy(
   }
 
   function updateHover(event: PointerEvent) {
-    if (pointerIsDown || !memoryPoints || !memories.length) return
-    const nextId = pickPlanetId(event)
+    if (pointerIsDown) return
+    updatePointer(event)
+    const overCapsule = capsules.pick(raycaster) !== null
+    const nextId = overCapsule ? null : pickPlanetId(event)
+    renderer.domElement.classList.toggle('is-hovering', overCapsule || nextId !== null)
     if (nextId === hoveredId) return
     hoveredId = nextId
-    renderer.domElement.classList.toggle('is-hovering', hoveredId !== null)
     if (hoveredId !== null) {
       if (rotateTimer !== null) window.clearTimeout(rotateTimer)
       controls.autoRotate = false
@@ -1247,6 +1255,12 @@ export function mountMemoryGalaxy(
   }
 
   function pickMemory(event: PointerEvent) {
+    updatePointer(event)
+    const id = capsules.pick(raycaster)
+    if (id !== null) {
+      options.onCapsule?.(id)
+      return
+    }
     const memoryId = pickMemoryId(event)
     if (memoryId !== null) options.onSelect(memoryId)
   }
@@ -1259,6 +1273,8 @@ export function mountMemoryGalaxy(
     controls.autoRotate = false
     renderer.domElement.classList.remove('is-hovering')
 
+    updatePointer(event)
+    if (capsules.pick(raycaster) !== null) return
     const memoryId = pickPlanetId(event)
     if (memoryId === null) return
     const planet = planetByMemoryId.get(memoryId)
@@ -1427,6 +1443,7 @@ export function mountMemoryGalaxy(
     renderer.domElement.removeEventListener('pointermove', handlePointerMove, true)
     renderer.domElement.removeEventListener('pointerleave', handlePointerLeave)
     renderer.domElement.removeEventListener('pointercancel', handlePointerCancel, true)
+    capsules.dispose()
     disposeObject(scene)
     for (const planet of planetVisuals) releasePhoto(planet)
     for (const texture of textures) texture.dispose()
@@ -1463,6 +1480,10 @@ export function mountMemoryGalaxy(
 
   return {
     updateMemories: syncMemories,
+    updateCapsules(items) {
+      capsules.sync(items, elapsed)
+      renderFrame()
+    },
     setSelected,
     resetView,
     dispose,
