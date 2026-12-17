@@ -61,7 +61,14 @@ public class CapsuleService {
                     .orElseThrow(() -> new BusinessException(HttpStatus.CONFLICT, "伴侣还没有加入空间"));
         };
 
+        if (request.jointOpening() && request.recipient() != CapsuleRequest.Recipient.BOTH) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "只有写给我们的信可以共同拆封");
+        }
+        if (request.jointOpening() && space.memberCount() < 2) {
+            throw new BusinessException(HttpStatus.CONFLICT, "伴侣加入后才能选择共同拆封");
+        }
         Capsule item = new Capsule();
+        item.setJointOpening(request.jointOpening());
         item.setCoupleId(space.id());
         item.setCreatorId(userId);
         item.setRecipientUserId(recipient);
@@ -92,6 +99,17 @@ public class CapsuleService {
             throw new BusinessException(HttpStatus.CONFLICT, "还没到开启时间");
         }
         if ("LOCKED".equals(item.getStatus())) {
+            // The recipient row is locked. Repeating the first confirmation cannot count twice.
+            if (Boolean.TRUE.equals(item.getJointOpening())) {
+                if (item.getConfirmedById() == null) {
+                    capsules.update(null, Wrappers.<Capsule>lambdaUpdate()
+                            .eq(Capsule::getId, id).eq(Capsule::getCoupleId, item.getCoupleId())
+                            .set(Capsule::getConfirmedById, userId)
+                            .set(Capsule::getUpdateTime, now));
+                    item.setConfirmedById(userId);
+                }
+                if (userId.equals(item.getConfirmedById())) return view(item, userId, now);
+            }
             item.setOpenedAt(now);
             item.setOpenedById(userId);
             item.setStatus("OPENED");

@@ -6,7 +6,7 @@ export type CapsuleStar = { id: number; state: CapsuleState }
 
 export function stateOf(item: Capsule, now: number): CapsuleState {
   if (item.openedAt) return 'opened'
-  return item.recipient && Date.parse(item.openAt) <= now ? 'ready' : 'locked'
+  return item.recipient && !item.waitingForPartner && Date.parse(item.openAt) <= now ? 'ready' : 'locked'
 }
 
 export function countdown(openAt: string, now: number) {

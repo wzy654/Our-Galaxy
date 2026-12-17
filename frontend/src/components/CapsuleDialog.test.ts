@@ -69,6 +69,24 @@ describe('capsule delivery', () => {
     expect(openCapsule).toHaveBeenCalledWith(27)
   })
 
+  it('waits after the first confirmation and reveals only after the second member confirms', async () => {
+    const joint = { ...envelope, recipientUserId: null, jointOpening: true }
+    const { now, items, dialog } = await mountDialog(27, joint)
+    now.value = due
+    await nextTick()
+    expect(dialog.textContent).toContain('确认共同拆封')
+    const pending = { ...joint, confirmedById: 1, waitingForPartner: true }
+    vi.mocked(openCapsule).mockResolvedValueOnce({ capsule: pending })
+    dialog.querySelector<HTMLButtonElement>('.primary')!.click()
+    await vi.waitFor(() => expect(dialog.textContent).toContain('等待伴侣确认'))
+    expect(dialog.querySelector('.primary')).toBeNull()
+    expect(stateOf(pending, due)).toBe('locked')
+    const opened = { ...pending, openedAt: envelope.openAt, openedById: 2, waitingForPartner: false }
+    vi.mocked(fetchCapsule).mockResolvedValueOnce({ capsule: opened, content: '一起读吧' })
+    items.value = [opened]
+    await vi.waitFor(() => expect(dialog.textContent).toContain('一起读吧'))
+  })
+
   it('avoids a retry loop when a letter opened elsewhere fails to load', async () => {
     const { items, dialog, retry } = await mountDialog(27)
     vi.mocked(fetchCapsule).mockRejectedValueOnce(new Error('读取失败'))

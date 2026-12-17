@@ -12,12 +12,16 @@ export interface Capsule {
   openAt: string
   openedAt: string | null
   openedById: number | null
+  jointOpening?: boolean
+  confirmedById?: number | null
+  waitingForPartner?: boolean
 }
 
 export interface Letter {
   title: string
   content: string
   recipient: Recipient
+  jointOpening?: boolean
   openAt: string
 }
 

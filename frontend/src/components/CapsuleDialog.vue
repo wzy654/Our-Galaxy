@@ -18,6 +18,7 @@ const mode = ref<'list' | 'write' | 'detail'>('list')
 const title = ref('')
 const content = ref('')
 const recipient = ref<Recipient>('SELF')
+const joint = ref(false)
 const openDate = ref(localInputDate(new Date(props.now + 86400000)))
 const photos = ref<File[]>([])
 const busy = ref(false)
@@ -33,13 +34,15 @@ const opened = computed(() => props.items.filter((item) => item.openedAt)
   .sort((a, b) => Date.parse(b.openedAt!) - Date.parse(a.openedAt!)))
 const sections = computed(() => [
   { name: '等待拆封', items: ready.value },
-  { name: '寄往未来', items: waiting.value },
+  { name: '等待伴侣确认', items: waiting.value.filter((item) => item.waitingForPartner) },
+  { name: '寄往未来', items: waiting.value.filter((item) => !item.waitingForPartner) },
   { name: '已开启', items: opened.value },
 ])
 const audience = computed(() => ({
   SELF: '只有你能看到这封信和它的星星。',
   PARTNER: '仅伴侣可拆阅。封存后，你只能查看信封和投递状态。',
-  BOTH: '空间中的两个人都能看见信封。到期后任一方拆封，双方都能阅读。',
+  BOTH: joint.value ? '到期后两人各确认一次才能阅读，无需同时在线。'
+    : '到期后任一方拆封，双方都能阅读，包括之后加入空间的伴侣。',
 }[recipient.value]))
 const previews = ref<string[]>([])
 watch(photos, (files, _, onCleanup) => {
@@ -55,7 +58,7 @@ function member(id: number) {
 }
 
 function destination(item: Capsule) {
-  if (item.recipientUserId == null) return '写给我们'
+  if (item.recipientUserId == null) return item.jointOpening ? '共同拆封' : '写给我们'
   if (item.recipientUserId === item.creatorId) return '写给自己'
   return item.recipient ? member(item.creatorId) + ' 寄给你' : '寄给 ' + member(item.recipientUserId)
 }
@@ -112,6 +115,7 @@ async function seal() {
       })
     } catch { return }
     const capsule = await sealCapsule({
+      ...(recipient.value === 'BOTH' && joint.value ? { jointOpening: true } : {}),
       title: title.value.trim(), content: content.value.trim(), recipient: recipient.value, openAt: date.toISOString(),
     }, photos.value)
     if (!active) return
@@ -119,6 +123,7 @@ async function seal() {
     content.value = ''
     photos.value = []
     recipient.value = 'SELF'
+    joint.value = false
     openDate.value = localInputDate(new Date(props.now + 86400000))
     emit('update', capsule)
     detail.value = { capsule }
@@ -139,7 +144,7 @@ async function read(id: number, opening = false) {
     detail.value = result
     mode.value = 'detail'
     sealed.value = false
-    revealed.value = opening
+    revealed.value = opening && !!result.capsule.openedAt
     emit('update', result.capsule)
   } catch (cause) {
     failure.value = cause instanceof Error ? cause.message : '读取胶囊失败'
@@ -202,6 +207,9 @@ watch(() => props.items, (items) => {
             @click="recipient = 'PARTNER'">伴侣</button>
           <button type="button" :aria-pressed="recipient === 'BOTH'" @click="recipient = 'BOTH'">我们</button>
         </div>
+        <label v-if="recipient === 'BOTH' && space.memberCount === 2" class="joint">
+          <input v-model="joint" type="checkbox" /> 需要两人共同拆封
+        </label>
         <small>{{ audience }}</small>
         <small v-if="space.memberCount < 2">伴侣加入空间后，可单独寄给对方。</small>
         <label>信封标题 · 封存时可见
@@ -232,7 +240,8 @@ watch(() => props.items, (items) => {
       <h2>{{ selected.title }}</h2>
       <p>{{ member(selected.creatorId) }} · {{ displayTime(selected.createdAt) }} 寄出</p>
       <template v-if="selected.openedAt">
-        <p>{{ member(selected.openedById!) }} 于 {{ displayTime(selected.openedAt) }} 首次开启</p>
+        <p v-if="selected.jointOpening">两人已于 {{ displayTime(selected.openedAt) }} 共同拆封</p>
+        <p v-else>{{ member(selected.openedById!) }} 于 {{ displayTime(selected.openedAt) }} 首次开启</p>
         <div v-if="detail?.content" class="paper">
           <div>{{ detail.content }}</div>
           <MemoryImage v-for="id in detail.photoIds" :key="id" :file-id="id" alt="随信照片" />
@@ -242,9 +251,12 @@ watch(() => props.items, (items) => {
       <template v-else>
         <p>{{ displayTime(selected.openAt) }} 可开启</p>
         <div v-if="Date.parse(selected.openAt) > now" class="countdown">{{ countdown(selected.openAt, now) }}</div>
+        <p v-if="selected.waitingForPartner">你已确认，等待伴侣确认后一起阅读。</p>
+        <p v-else-if="selected.jointOpening && selected.confirmedById">伴侣已确认，等你一起拆封。</p>
+        <p v-else-if="selected.jointOpening">到期后需两人各确认一次才能阅读。</p>
         <p v-if="!selected.recipient">只有收信人可以拆阅这封信。</p>
         <button v-else-if="status === 'ready'" type="button" class="gold primary" :disabled="busy"
-          @click="read(selected.id, true)">{{ busy ? '开启中…' : '拆开这封信' }}</button>
+          @click="read(selected.id, true)">{{ busy ? '开启中…' : selected.jointOpening ? '确认共同拆封' : '拆开这封信' }}</button>
       </template>
     </article>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
@@ -359,6 +371,8 @@ textarea { resize: vertical; }
 .recipients { display: flex; padding: 4px; }
 .recipients button { flex: 1; padding: 8px 4px; color: #a8afc2; border-radius: 9px; }
 .recipients [aria-pressed="true"] { color: #ebce9c; background: #d1a76b24; }
+.joint { display: flex; align-items: center; gap: 8px; }
+.joint input { width: 16px; height: 16px; margin: 0; accent-color: #d0a870; }
 .photos input { font-size: 12px; }
 .previews { margin-top: 14px; justify-content: start; }
 .previews button { position: relative; padding: 0; }

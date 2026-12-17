@@ -177,7 +177,7 @@ mvn -q test package
 
 注意：本机 `mvnw` 缺少 Wrapper jar 且无法写入本地仓库，请直接使用系统 `mvn`。其他机器若已将 Java 加入 `PATH`，可把最后一行改为 `java -jar target/our-galaxy-backend-0.1.0-SNAPSHOT.jar`。后端默认监听 `8080`。
 
-应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V7__...sql` 等版本文件。
+应用启动时自动执行 Flyway。已执行的迁移禁止修改；schema 变更必须新增 `V8__...sql` 等版本文件。
 
 ### 2. 启动前端
 
@@ -265,6 +265,7 @@ docker compose logs -f backend
 | 伴侣 `PARTNER` | 寄信人和收信人 | 仅收信人，寄信时伴侣须已加入空间 |
 | 我们 `BOTH` | 当前空间成员 | 任一成员可拆封，双方可重读，之后加入的伴侣也可阅读 |
 
+- 两人均已加入时，“我们”可选“共同拆封”（`jointOpening: true`）。到期后双方各调用一次开启接口，无需同时在线。第一人确认后返回 `waitingForPartner: true`，重复确认无效。第二人确认后才公开正文和照片。
 - 星图中的胶囊星可点击，信箱显示倒计时。首页提示可拆封数量和下次开启时间。提醒仅在站内显示。
 - 后端按 UTC 判断是否到期。提前拆封返回 409。到期后仍需主动拆封，首次开启人和时间只记录一次。拆封前无法通过详情、原图或缩略图接口读取信件内容。胶囊采用服务端访问控制，正文在数据库中明文保存，不自动加入 AI 对话上下文。
 - 创建时提交 JSON，包含 `title`（最多 200 字符）、`content`（最多 20,000 字符）、`recipient` 和 `openAt`（ISO 8601 时间，含时区）。附照片时使用 `multipart/form-data`，将 JSON 放在 `letter` 部分，照片使用重复的 `photos` 字段，最多 3 张，合计不超过 10 MB。
@@ -321,8 +322,8 @@ npm run build
 
 ### 验收记录（2026-12-17）
 
-- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V6 迁移，38 个后端测试通过。时间胶囊测试覆盖提前拆封、到期未拆、重复拆封、收信权限、跨空间访问和附件鉴权。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
-- 前端 35 个测试通过，类型检查和生产构建通过。胶囊测试覆盖倒计时、封存、主动拆封、跨设备刷新失败后的恢复和星球点击。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
+- 隔离 MySQL 8 与 Redis 实例上完成 Flyway V1–V7 迁移，39 个后端测试通过。时间胶囊测试覆盖提前拆封、到期未拆、重复拆封、收信权限、跨空间访问和附件鉴权。邀请并发测试使用已提交的账号，断言加入成功、生成邀请码的返回值及最终成员数。
+- 前端 36 个测试通过，类型检查和生产构建通过。胶囊测试覆盖倒计时、封存、主动拆封、跨设备刷新失败后的恢复和星球点击。星图测试使用模拟渲染器和 300 个星点，验证视口筛选、并发限制与纹理复用，未测量真实设备帧率。
 
 ### 历史验收记录（2026-12-07）
 
@@ -336,7 +337,7 @@ npm run build
 ## 数据库迁移
 
 - 迁移目录：`backend/src/main/resources/db/migration`
-- 当前版本：`V6__capsule_photos.sql`
+- 当前版本：`V7__joint_opening.sql`
 - 共 17 张表：`user`、`couple_space`、`couple_member`、`couple_invitation`、`memory_event`、`file_object`、`memory_media`、`memory_tag`、`capsule`、`ai_record`、`ai_profile`、`ai_profile_revision`、`ai_conversation`、`ai_message`、`place_memory`、`place_media`、`annual_report`
 - 所有空间业务表包含 `couple_id`；个人头像文件是例外，`file_object.couple_id` 允许为 `NULL`，通过 `purpose` 和 `uploader_id` 限制所有权。
 - `DATETIME(6)` 统一为 UTC，`DATE` 表示不带时区的日历日期
@@ -344,6 +345,6 @@ npm run build
 
 ## 当前边界与下一阶段
 
-时间胶囊已支持封存、到期拆封和重读。后续可加入双人确认开启、回信，以及由收信人主动选择将信件保存为共同回忆的功能。
+时间胶囊已支持封存、到期拆封和重读。后续可加入回信，以及由收信人主动选择将信件保存为共同回忆的功能。
 
 地点地图（Love Map）、年度报告与未来模拟器尚未实现。

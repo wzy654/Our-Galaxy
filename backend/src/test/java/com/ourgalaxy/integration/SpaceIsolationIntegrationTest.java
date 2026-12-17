@@ -864,6 +864,49 @@ class SpaceIsolationIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("只有收件人能看到"));
     }
 
+    @Test
+    void jointOpeningNeedsTwoDifferentMembersAfterTheDeadline() throws Exception {
+        String owner = registerAndLogin("joint-owner");
+        String partner = registerAndLogin("joint-partner");
+        createSpace(owner, "时光");
+        Map<String, Object> request = new HashMap<>(letter("BOTH"));
+        request.put("jointOpening", true);
+        mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().isConflict());
+        joinSpace(partner, createInvitation(owner));
+        request.put("recipient", "SELF");
+        mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().isBadRequest());
+        request.put("recipient", "BOTH");
+        long id = readData(mockMvc.perform(multipart("/api/capsules")
+                        .file(new MockMultipartFile("letter", "letter.json", "application/json", objectMapper.writeValueAsBytes(request)))
+                        .file(new MockMultipartFile("photos", "photo.png", "image/png", pngImage().getBytes()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.jointOpening").value(true))
+                .andReturn()).path("id").asLong();
+        Long file = jdbc.queryForObject("SELECT id FROM file_object WHERE capsule_id=?", Long.class, id);
+        mockMvc.perform(post("/api/capsules/{id}/open", id).header(HttpHeaders.AUTHORIZATION, bearer(partner)))
+                .andExpect(status().isConflict());
+        makeDue(id);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(post("/api/capsules/{id}/open", id).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.capsule.waitingForPartner").value(true))
+                    .andExpect(jsonPath("$.data.content").doesNotExist()).andExpect(jsonPath("$.data.photoIds").doesNotExist());
+        }
+        assertPhotoUnavailable(file, owner);
+        assertPhotoUnavailable(file, partner);
+        mockMvc.perform(get("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(partner)))
+                .andExpect(jsonPath("$.data.items[0].confirmedById").isNumber())
+                .andExpect(jsonPath("$.data.items[0].waitingForPartner").value(false));
+        mockMvc.perform(post("/api/capsules/{id}/open", id).header(HttpHeaders.AUTHORIZATION, bearer(partner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("只有收件人能看到"));
+        mockMvc.perform(get("/api/capsules/{id}", id).header(HttpHeaders.AUTHORIZATION, bearer(owner)))
+                .andExpect(jsonPath("$.data.capsule.waitingForPartner").value(false))
+                .andExpect(jsonPath("$.data.photoIds[0]").value(file));
+    }
+
     private long seal(String token, String recipient) throws Exception {
         return readData(mockMvc.perform(post("/api/capsules").header(HttpHeaders.AUTHORIZATION, bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsBytes(letter(recipient))))

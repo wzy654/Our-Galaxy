@@ -137,6 +137,8 @@ erDiagram
         varchar title
         mediumtext content
         datetime open_at
+        boolean joint_opening
+        bigint confirmed_by_id FK
         datetime opened_at
         bigint opened_by_id FK
         enum status
@@ -194,7 +196,7 @@ erDiagram
 2. `couple_member` 通过 `(couple_id, user_id)` 唯一索引防止重复加入；每个空间最多两名正式成员的限制由 Phase 1 的空间行锁与成员事务共同保证。
 3. `memory_media`、`memory_tag`、`place_media` 使用 `(资源 ID, couple_id)` 复合外键，避免把其他空间的资源挂接到当前空间。
 4. `file_object.storage_key` 全局唯一；`purpose=MEMORY` 时校验空间成员关系与 `couple_id`，`purpose=AVATAR` 时仅允许 `uploader_id` 本人访问。`purpose=CAPSULE` 时通过 `(capsule_id, couple_id)` 复合外键绑定同空间的信件。三类文件不能互换用途。
-5. `capsule.content` 在数据库中持久化。正文、原图和缩略图只向当前空间内的收信人开放，且须已到 `open_at` 并处于 `OPENED` 状态。`recipient_user_id` 为空时表示写给双方。首次拆封在行锁保护下写入 `opened_at` 和 `opened_by_id`。
+5. `capsule.content` 在数据库中持久化。正文、原图和缩略图只向当前空间内的收信人开放，且须已到 `open_at` 并处于 `OPENED` 状态。`recipient_user_id` 为空时表示写给双方。共同拆封时先记录 `confirmed_by_id`，另一成员确认后才允许开启。首次拆封在行锁保护下写入 `opened_at` 和 `opened_by_id`。
 6. `annual_report.statistics` 保存真实统计快照；AI 只生成叙事文本，不得生成或修改统计数字。
 7. `user.email`、`couple_invitation.code`、`file_object.storage_key` 和 `(couple_id, report_year)` 使用唯一索引。
 8. 所有主键为 `BIGINT`，字符集为 `utf8mb4`，业务表支持软删除。
