@@ -13,6 +13,7 @@ import type { CoupleSpace, Memory, MemoryStar } from '@/types/api'
 import type { MemoryGalaxyPosition } from '@/utils/memoryGalaxyScene'
 
 const CapsuleDialog = defineAsyncComponent(() => import('@/components/CapsuleDialog.vue'))
+const TravelDialog = defineAsyncComponent(() => import('@/components/memories/TravelDialog.vue'))
 const MemoryTimeline = defineAsyncComponent(() => import('@/components/memories/MemoryTimeline.vue'))
 const MemoryFormDialog = defineAsyncComponent(() => import('@/components/memories/MemoryFormDialog.vue'))
 const MemoryDetailPanel = defineAsyncComponent(() => import('@/components/memories/MemoryDetailPanel.vue'))
@@ -23,6 +24,7 @@ const AiCompanionDialog = defineAsyncComponent(() => import('@/components/AiComp
 const router = useRouter()
 const route = useRoute()
 const timelineOpen = ref(false)
+const travelOpen = ref(false)
 const auth = useAuthStore()
 const memories = ref<MemoryStar[]>([])
 const currentSpace = ref<CoupleSpace | null>(null)
@@ -114,6 +116,18 @@ function handleDetailVisibility(visible: boolean) {
 function openCreate() {
   editingMemory.value = null
   formOpen.value = true
+}
+
+async function editStop(id: number) {
+  const request = ++detailRequestId
+  try {
+    const memory = await fetchMemory(id)
+    if (travelOpen.value && request === detailRequestId) openEdit(memory)
+  } catch (cause) {
+    if (travelOpen.value && request === detailRequestId) {
+      ElMessage.error(cause instanceof Error ? cause.message : '回忆详情加载失败')
+    }
+  }
 }
 
 function openEdit(memory: Memory) {
@@ -223,6 +237,15 @@ onBeforeUnmount(() => {
       时间线
     </button>
 
+    <button v-if="hasSpace && !loading && !error" type="button"
+      class="timeline-control travel-control" :class="{ alone: !memories.length }" @click="travelOpen = true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="5" cy="18" r="2.5" /><circle cx="19" cy="6" r="2.5" />
+        <path d="M7.5 18H16a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8.5" />
+      </svg>
+      旅行轨迹
+    </button>
+
     <div v-if="hasSpace && memories.some(item => item.coverFileId) && !loading && !error" class="galaxy-drag-hint">
       拖动照片星星，调整它在星图中的位置
     </div>
@@ -303,6 +326,8 @@ onBeforeUnmount(() => {
       @saved="handleSaved"
       @view-memory="selectMemory"
     />
+    <TravelDialog v-if="travelOpen && hasSpace" :stars="memories" @close="travelOpen = false"
+      @select="selectMemory" @edit="editStop" @create="openCreate" />
     <MemoryTimeline v-if="timelineOpen" v-model="timelineOpen" :stars="memories" @select="selectMemory" />
     <MemoryDetailPanel
       :model-value="detailOpen"
@@ -501,6 +526,7 @@ onBeforeUnmount(() => {
   color: #dac7a5;
   cursor: pointer;
 }
+.travel-control:not(.alone) { left: calc(max(20px, env(safe-area-inset-left)) + 116px); }
 .mailbox-control {
   left: auto;
   right: max(20px, env(safe-area-inset-right));
@@ -515,8 +541,13 @@ onBeforeUnmount(() => {
 }
 .timeline-control svg { width: 16px; height: 16px; }
 .timeline-control:hover { border-color: #d8bb80a8; }
-@media (max-width: 640px) {
+@media (max-width: 860px) {
   .memories-universe .galaxy-drag-hint { display: none; }
+}
+@media (max-width: 480px) {
+  .timeline-control { font-size: 12px; padding: 10px 11px; gap: 5px; }
+  .timeline-control svg { display: none; }
+  .travel-control:not(.alone) { left: calc(max(20px, env(safe-area-inset-left)) + 68px); }
 }
 
 .galaxy-drag-hint {

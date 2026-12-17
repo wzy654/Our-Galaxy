@@ -34,6 +34,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined
+            if (id.includes('/world-atlas/')) return 'travel-land'
             if (id.includes('three')) return 'three'
             if (id.includes('/vue/') || id.includes('/vue-router/') || id.includes('/pinia/')) {
               return 'vue-core'
